@@ -1,22 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { useSearchParams } from 'react-router-dom'
 
+import ResumenStock from '../components/ResumenStock'
+import { avisoError, boton, botonSecundario, campo, mensaje, tarjeta } from '../components/estilosReservas'
+import { listarPreventivos } from '../services/preventivosApi'
 import { obtenerRepuesto } from '../services/repuestosApi'
 import { crearReserva, liberarReserva } from '../services/reservasApi'
+import { mostrarFechaProgramada, type Preventivo } from '../types/preventivos'
 import type { Repuesto } from '../types/repuestos'
 import type { ReservaCreada, ReservaLiberada } from '../types/reservas'
 
-const tarjeta = 'rounded-xl bg-white p-5 shadow-sm sm:p-6'
-const campo = 'min-h-12 w-full rounded-lg border border-outline bg-surface-container-low px-4 py-3 text-base focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary'
-const boton = 'min-h-12 rounded-lg bg-primary px-5 py-3 font-bold text-white hover:bg-[#004B76] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:bg-slate-400'
-const botonSecundario = 'min-h-12 rounded-lg border border-primary px-5 py-3 font-bold text-primary hover:bg-surface-container focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50'
-const avisoError = 'rounded-lg border border-red-300 bg-red-50 p-4 font-medium text-red-800'
-
-function mensaje(error: unknown) {
-  return error instanceof Error ? error.message : 'No se pudo completar la operación.'
-}
-
-export default function Reservas() {
+export default function Reservas({ esEncargado }: { esEncargado: boolean }) {
+  const [parametros] = useSearchParams()
+  const [preventivoId, setPreventivoId] = useState(parametros.get('preventivo') ?? '')
+  const [planes, setPlanes] = useState<Preventivo[] | null>(null)
+  const [errorPlanes, setErrorPlanes] = useState('')
+  const [revisionPlanes, setRevisionPlanes] = useState(0)
   const [codigo, setCodigo] = useState('')
   const [cantidad, setCantidad] = useState('')
   const [motivo, setMotivo] = useState('')
@@ -36,6 +36,15 @@ export default function Reservas() {
   const resultadoReserva = useRef<HTMLDivElement>(null)
 
   const formularioBloqueado = guardando || liberando || confirmando
+  const planSeleccionado = planes?.find((plan) => String(plan.id) === preventivoId)
+
+  useEffect(() => {
+    let vigente = true
+    listarPreventivos('planificado')
+      .then((datos) => { if (vigente) setPlanes(datos) })
+      .catch((fallo: unknown) => { if (vigente) setErrorPlanes(mensaje(fallo)) })
+    return () => { vigente = false }
+  }, [revisionPlanes])
 
   useEffect(() => {
     if (confirmando) {
@@ -77,8 +86,8 @@ export default function Reservas() {
     if (operacionEnCurso.current || confirmando || consultando) return
 
     const unidades = Number(cantidad)
-    if (!repuesto || !Number.isSafeInteger(unidades) || unidades < 1 || !motivo.trim()) {
-      setError('Identificá el repuesto, ingresá una cantidad entera mayor que cero y completá el motivo.')
+    if (!planSeleccionado || !repuesto || !Number.isSafeInteger(unidades) || unidades < 1 || !motivo.trim()) {
+      setError('Seleccioná un mantenimiento planificado, identificá el repuesto e indicá la cantidad y el motivo.')
       return
     }
 
@@ -86,7 +95,10 @@ export default function Reservas() {
     setGuardando(true)
     setError('')
     try {
-      const creada = await crearReserva({ codigoRepuesto: repuesto.codigo, cantidad: unidades, motivo: motivo.trim() })
+      const creada = await crearReserva({
+        mantenimientoPreventivoId: planSeleccionado.id, codigoRepuesto: repuesto.codigo,
+        cantidad: unidades, motivo: motivo.trim(),
+      })
       setReserva(creada)
       setLiberacion(null)
       setErrorLiberacion('')
@@ -102,7 +114,7 @@ export default function Reservas() {
   }
 
   async function confirmarLiberacion() {
-    if (!confirmando || !reserva || reserva.estado !== 'activa' || liberacion || consultando || operacionEnCurso.current) return
+    if (!esEncargado || !confirmando || !reserva || reserva.estado !== 'activa' || liberacion || consultando || operacionEnCurso.current) return
 
     operacionEnCurso.current = true
     setLiberando(true)
@@ -132,6 +144,23 @@ export default function Reservas() {
 
         {error && <p role="alert" className={avisoError}>{error}</p>}
         <form onSubmit={enviarReserva} className="space-y-5">
+          <section className={`${tarjeta} space-y-3`}>
+            <label htmlFor="reserva-preventivo" className="block font-semibold">Mantenimiento preventivo planificado</label>
+            <select id="reserva-preventivo" className={campo} value={planSeleccionado ? preventivoId : ''}
+              onChange={(evento) => setPreventivoId(evento.target.value)} disabled={formularioBloqueado || !planes?.length} required>
+              <option value="">Seleccioná un mantenimiento</option>
+              {planes?.map((plan) => <option key={plan.id} value={plan.id}>#{plan.id} · {plan.nombreMaquina} · {mostrarFechaProgramada(plan.fechaProgramada)}</option>)}
+            </select>
+            {planSeleccionado && <p className="break-words text-on-surface-variant">{planSeleccionado.descripcion}</p>}
+            {planes?.length === 0 && <p role="status">No hay mantenimientos planificados para reservar repuestos.</p>}
+            {!planes && !errorPlanes && <p role="status">Cargando mantenimientos…</p>}
+            {errorPlanes && <p role="alert" className={avisoError}>{errorPlanes}</p>}
+            <button type="button" className={botonSecundario} disabled={formularioBloqueado || (!planes && !errorPlanes)} onClick={() => {
+              setPlanes(null)
+              setErrorPlanes('')
+              setRevisionPlanes((anterior) => anterior + 1)
+            }}>Actualizar mantenimientos</button>
+          </section>
           <section className={tarjeta}>
             <h2 className="mb-4 text-lg font-bold">Identificación del repuesto</h2>
             <label htmlFor="reserva-codigo" className="mb-2 block font-semibold">Código de repuesto</label>
@@ -177,7 +206,7 @@ export default function Reservas() {
             </div>
           </section>
 
-          <button type="submit" disabled={!repuesto || consultando || formularioBloqueado} className={`${boton} min-h-14 w-full text-lg`}>
+          <button type="submit" disabled={!planSeleccionado || !repuesto || consultando || formularioBloqueado} className={`${boton} min-h-14 w-full text-lg`}>
             {guardando ? 'Registrando reserva…' : 'Registrar reserva'}
           </button>
         </form>
@@ -189,26 +218,16 @@ export default function Reservas() {
                 {liberacion ? `Reserva #${liberacion.reservaId} liberada` : `Reserva #${reserva.id} registrada`}
               </h2>
               <p className="mt-2 break-words"><strong>Repuesto:</strong> {reserva.codigoRepuesto}</p>
+              <p><strong>Mantenimiento preventivo:</strong> #{reserva.mantenimientoPreventivoId}</p>
               <p><strong>{liberacion ? 'Cantidad liberada:' : 'Cantidad reservada:'}</strong> {liberacion?.cantidadLiberada ?? reserva.cantidad} unidades</p>
               <p className="break-words"><strong>Motivo:</strong> {reserva.motivo}</p>
               <p><strong>Estado:</strong> {stockResultado.estado}</p>
-              <dl className="mt-3 grid gap-3 rounded-lg bg-white/70 p-4 sm:grid-cols-3">
-                {[
-                  ['Stock físico', stockResultado.stockFisico],
-                  ['Stock reservado', stockResultado.stockReservado],
-                  ['Stock disponible', stockResultado.stockDisponible],
-                ].map(([etiqueta, valor]) => (
-                  <div key={etiqueta}>
-                    <dt className="text-sm">{etiqueta}</dt>
-                    <dd className="text-xl font-bold tabular-nums">{valor}</dd>
-                  </div>
-                ))}
-              </dl>
+              <ResumenStock {...stockResultado} />
               {liberacion && liberacion.notificaciones.length > 0 && <p className="mt-3">Aviso de liberación simulado.</p>}
             </div>
 
             {errorLiberacion && <p role="alert" className={avisoError}>{errorLiberacion}</p>}
-            {!liberacion && reserva.estado === 'activa' && (
+            {esEncargado && !liberacion && reserva.estado === 'activa' && (
               confirmando ? (
                 <div ref={confirmacion} role="group" tabIndex={-1} aria-labelledby="confirmar-reserva-aviso" className="space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-900 focus-visible:outline-2 focus-visible:outline-offset-2">
                   <p id="confirmar-reserva-aviso">Vas a liberar {reserva.cantidad} unidades de {reserva.codigoRepuesto} de la reserva #{reserva.id}. Volverán al stock disponible.</p>

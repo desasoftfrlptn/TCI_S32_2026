@@ -2,13 +2,15 @@
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from app.auth_dependencies import requiere_roles
 from app.database import get_session
 from app.models.stock import Repuesto, Reserva, MovimientoStock
 from app.models.usuario import RolUsuario, Usuario
+from app.repositories.usos import bloquear_repuesto
+from app.schemas.reservas import CrearReservaRequest, ReservaCreadaResponse
+from app.services.preventivos import ConflictoPreventivo, PreventivoNoEncontrado, bloquear_planificable
 from app.services.notificaciones_reservas import (
     preparar_notificaciones_liberacion,
 )
@@ -21,17 +23,15 @@ router = APIRouter(
 )
 
 
-class CrearReservaRequest(BaseModel):
-    codigoRepuesto: str = Field(min_length=1)
-    cantidad: int = Field(ge=1)
-    motivo: str = Field(min_length=1)
-
-
 # ============================================================
 # RN-05: CREAR RESERVA
 # ============================================================
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, response_model=ReservaCreadaResponse, responses={
+    401: {"description": "Autenticación requerida"}, 403: {"description": "Rol no autorizado"},
+    404: {"description": "Repuesto o mantenimiento inexistente"},
+    409: {"description": "Mantenimiento no planificado o stock insuficiente"},
+})
 def crear_reserva(
     datos: CrearReservaRequest,
     session: Session = Depends(get_session),
@@ -46,17 +46,15 @@ def crear_reserva(
 
     if not motivo:
         raise HTTPException(
-            status_code=400,
+            status_code=422,
             detail="El motivo no puede estar vacío",
         )
 
     try:
-        # Bloquear el repuesto para evitar reservas simultáneas.
-        repuesto = session.exec(
-            select(Repuesto)
-            .where(Repuesto.codigo == datos.codigoRepuesto)
-            .with_for_update()
-        ).first()
+        preventivo = bloquear_planificable(session, datos.mantenimientoPreventivoId)
+
+        # El preventivo se bloquea antes que el repuesto.
+        repuesto = bloquear_repuesto(session, datos.codigoRepuesto)
 
         if repuesto is None:
             raise HTTPException(
@@ -72,6 +70,7 @@ def crear_reserva(
             )
 
         reserva = Reserva(
+            mantenimiento_preventivo_id=preventivo.id,
             codigo_repuesto=repuesto.codigo,
             cantidad=datos.cantidad,
             motivo=motivo,
@@ -96,14 +95,9 @@ def crear_reserva(
             )
         )
 
-        # Confirmar todos los cambios en una transacción.
-        session.commit()
-
-        session.refresh(reserva)
-        session.refresh(repuesto)
-
-        return {
+        resultado = {
             "id": reserva.id,
+            "mantenimientoPreventivoId": reserva.mantenimiento_preventivo_id,
             "codigoRepuesto": reserva.codigo_repuesto,
             "cantidad": reserva.cantidad,
             "motivo": reserva.motivo,
@@ -112,8 +106,10 @@ def crear_reserva(
             "stockReservado": repuesto.stock_reservado,
             "stockDisponible": repuesto.stock_disponible,
         }
+        session.commit()
+        return resultado
 
-    except HTTPException:
+    except (HTTPException, ConflictoPreventivo, PreventivoNoEncontrado):
         session.rollback()
         raise
 

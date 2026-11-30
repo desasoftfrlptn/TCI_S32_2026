@@ -1,12 +1,13 @@
 #importacones para la configuracion de las pruebas
 import os
+from datetime import date
 import pytest
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlmodel import Session, create_engine
 
 import app.models
-from app.models.mantenimiento import Incidencia, Maquina, Reparacion
+from app.models.mantenimiento import Incidencia, Maquina, MantenimientoPreventivo, Reparacion
 from app.models.stock import Repuesto
 
 # Configura la base de datos de pruebas y revierte los cambios al finalizar.
@@ -93,3 +94,16 @@ def preparar_datos(
 @pytest.fixture
 def datos_prueba():
     return preparar_datos
+
+
+@pytest.fixture
+def preventivo_prueba(session):
+    maquina = Maquina(codigo="MAQ-PLAN-PRUEBA", tag="PLAN", nombre="Máquina de preventivo")
+    session.add(maquina)
+    session.flush()
+    preventivo = MantenimientoPreventivo(
+        codigo_maquina=maquina.codigo, descripcion="Preventivo de prueba", fecha_programada=date(2026, 12, 1),
+    )
+    session.add(preventivo)
+    session.flush()
+    return preventivo.id

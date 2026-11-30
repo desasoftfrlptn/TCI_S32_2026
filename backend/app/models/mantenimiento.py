@@ -1,7 +1,7 @@
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
-from sqlalchemy import Column, JSON
+from sqlalchemy import CheckConstraint, Column, ForeignKeyConstraint, JSON
 from sqlmodel import Field, SQLModel
 
 
@@ -53,12 +53,42 @@ class Reparacion(SQLModel, table=True):
     estado: str = "en_reparacion"
 
 
+class MantenimientoPreventivo(SQLModel, table=True):
+    __tablename__ = "mantenimientos_preventivos"
+    __table_args__ = (
+        CheckConstraint(
+            "estado IN ('planificado', 'en_curso', 'finalizado')",
+            name="ck_preventivos_estado",
+        ),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    codigo_maquina: str = Field(foreign_key="maquinas.codigo")
+    descripcion: str
+    fecha_programada: date
+    estado: str = "planificado"
+
+
 class UsoRepuesto(SQLModel, table=True):
     __tablename__ = "usos_repuesto"
+    __table_args__ = (
+        CheckConstraint(
+            "(reparacion_id IS NOT NULL AND mantenimiento_preventivo_id IS NULL AND reserva_id IS NULL) OR "
+            "(reparacion_id IS NULL AND mantenimiento_preventivo_id IS NOT NULL AND reserva_id IS NOT NULL)",
+            name="ck_usos_repuesto_origen",
+        ),
+        ForeignKeyConstraint(
+            ["reserva_id", "mantenimiento_preventivo_id", "codigo_repuesto"],
+            ["reservas.id", "reservas.mantenimiento_preventivo_id", "reservas.codigo_repuesto"],
+            name="fk_usos_repuesto_reserva_preventivo",
+        ),
+    )
 
     id: int | None = Field(default=None, primary_key=True)
 
-    reparacion_id: int = Field(foreign_key="reparaciones.id")
+    reparacion_id: int | None = Field(default=None, foreign_key="reparaciones.id")
+    mantenimiento_preventivo_id: int | None = Field(default=None, foreign_key="mantenimientos_preventivos.id")
+    reserva_id: int | None = Field(default=None, unique=True)
     codigo_repuesto: str = Field(foreign_key="repuestos.codigo")
     cantidad: int = Field(ge=1)
 

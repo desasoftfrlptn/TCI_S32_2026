@@ -38,7 +38,13 @@ const opcionesNuevas = [
     titulo: 'Reservas',
     descripcion: 'Reservar unidades de un repuesto',
     ruta: '/reservas',
-    roles: ['encargado'],
+    roles: ['mantenimiento', 'encargado'],
+  },
+  {
+    titulo: 'Mantenimientos preventivos',
+    descripcion: 'Consultar los trabajos programados y sus reservas',
+    ruta: '/mantenimientos-preventivos',
+    roles: ['mantenimiento', 'encargado'],
   },
   {
     titulo: 'Estadísticas',

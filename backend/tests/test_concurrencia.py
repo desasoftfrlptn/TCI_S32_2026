@@ -1,5 +1,6 @@
 import os
 import pytest
+from datetime import date
 
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
@@ -9,7 +10,7 @@ from sqlalchemy.engine import make_url
 from sqlmodel import Session, create_engine, select
 from fastapi import HTTPException
 
-from app.models.mantenimiento import Incidencia, Maquina, Reparacion, UsoRepuesto
+from app.models.mantenimiento import Incidencia, Maquina, MantenimientoPreventivo, Reparacion, UsoRepuesto
 from app.models.stock import Repuesto, MovimientoStock, Reserva
 from app.models.usuario import Usuario, RolUsuario
 from app.services.usos import ConflictoUso, registrar_uso
@@ -137,6 +138,10 @@ def limpiar_datos_concurrencia(session):
     )
 
     session.execute(
+        delete(MantenimientoPreventivo).where(MantenimientoPreventivo.codigo_maquina == "MAQ-CONC-1")
+    )
+
+    session.execute(
         delete(Maquina).where(
             Maquina.codigo == "MAQ-CONC-1"
         )
@@ -224,6 +229,13 @@ def test_consumo_y_reserva_simultaneos(motor_concurrencia):
         # Preparar los datos iniciales.
         with Session(motor_concurrencia) as session:
             reparacion_id = preparar_datos_concurrencia(session)
+            preventivo = MantenimientoPreventivo(
+                codigo_maquina="MAQ-CONC-1", descripcion="Reserva de prueba", fecha_programada=date(2026, 12, 1),
+            )
+            session.add(preventivo)
+            session.flush()
+            preventivo_id = preventivo.id
+            session.commit()
 
         barrera = Barrier(2, timeout=10)
 
@@ -261,6 +273,7 @@ def test_consumo_y_reserva_simultaneos(motor_concurrencia):
                 )
 
                 datos = CrearReservaRequest(
+                    mantenimientoPreventivoId=preventivo_id,
                     codigoRepuesto="REP-CONC-1",
                     cantidad=4,
                     motivo="Mantenimiento preventivo",

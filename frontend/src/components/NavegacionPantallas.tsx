@@ -30,7 +30,12 @@ const opciones = [
   {
     titulo: 'Reservas',
     ruta: '/reservas',
-    roles: ['encargado'],
+    roles: ['mantenimiento', 'encargado'],
+  },
+  {
+    titulo: 'Preventivos',
+    ruta: '/mantenimientos-preventivos',
+    roles: ['mantenimiento', 'encargado'],
   },
   {
     titulo: 'Estadísticas',

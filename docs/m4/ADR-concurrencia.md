@@ -92,3 +92,7 @@ Como contrapartida, las operaciones sobre un mismo repuesto pueden experimentar 
 
 ## Conclusión
 La utilización de SELECT FOR UPDATE permite controlar las modificaciones concurrentes del stock y contribuir al cumplimiento de las reglas de negocio RN-01 y RN-05, manteniendo la consistencia y la trazabilidad de los movimientos del sistema.
+
+## Extensión para HU-008
+
+El consumo reservado toma bloqueos en el orden **preventivo → reserva → repuesto**. Crear una reserva toma **preventivo → repuesto**, y liberar conserva **reserva → repuesto**. Iniciar y finalizar bloquean el preventivo antes de validar el estado. Los cambios de stock, el uso, el movimiento y el estado de la reserva se confirman juntos para cumplir RN-10. Las pruebas incluyen carreras de consumo contra consumo, liberación y finalización. [Circuito HU-008](../hu-008.md)
