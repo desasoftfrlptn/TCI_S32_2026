@@ -1,7 +1,7 @@
 
 from datetime import datetime, timezone
 
-from sqlalchemy import CheckConstraint
+from sqlalchemy import CheckConstraint, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 
@@ -43,6 +43,9 @@ class Repuesto(SQLModel, table=True):
 
 class Reserva(SQLModel, table=True):
     __tablename__ = "reservas"
+    __table_args__ = (
+        UniqueConstraint("id", "mantenimiento_preventivo_id", "codigo_repuesto", name="uq_reservas_origen"),
+    )
 
     id: int | None = Field(default=None, primary_key=True)
     codigo_repuesto: str = Field(foreign_key="repuestos.codigo")
@@ -50,6 +53,9 @@ class Reserva(SQLModel, table=True):
     motivo: str
     estado: str = "activa"
     autorizada_por: int | None = None
+    mantenimiento_preventivo_id: int | None = Field(
+        default=None, foreign_key="mantenimientos_preventivos.id", index=True
+    )
 
 
 class MovimientoStock(SQLModel, table=True):

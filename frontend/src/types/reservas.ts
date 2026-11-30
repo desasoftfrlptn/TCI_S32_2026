@@ -1,4 +1,5 @@
 export interface CrearReservaRequest {
+  mantenimientoPreventivoId: number
   codigoRepuesto: string
   cantidad: number
   motivo: string

@@ -18,6 +18,7 @@ import CargarStockRecibido from './pages/CargarStockRecibido'
 import RegistrarUsoRepuesto from './pages/RegistrarUsoRepuesto'
 import Compras from './pages/Compras'
 import Reservas from './pages/Reservas'
+import MantenimientosPreventivos from './pages/MantenimientosPreventivos'
 import Gerencia from './pages/Gerencia'
 import NavegacionPantallas from './components/NavegacionPantallas'
 
@@ -323,10 +324,23 @@ function AppRoutes() {
       <Route
         path="/reservas"
         element={
-          <RutaProtegida usuario={usuario} rol="encargado">
+          <RutaProtegida usuario={usuario} rol={['mantenimiento', 'encargado']}>
             {usuario && (
               <Panel usuario={usuario} titulo="Reservas" onLogout={manejarLogout}>
-                <Reservas />
+                <Reservas esEncargado={usuario.rol === 'encargado'} />
+              </Panel>
+            )}
+          </RutaProtegida>
+        }
+      />
+
+      <Route
+        path="/mantenimientos-preventivos"
+        element={
+          <RutaProtegida usuario={usuario} rol={['mantenimiento', 'encargado']}>
+            {usuario && (
+              <Panel usuario={usuario} titulo="Mantenimientos preventivos" onLogout={manejarLogout}>
+                <MantenimientosPreventivos esEncargado={usuario.rol === 'encargado'} />
               </Panel>
             )}
           </RutaProtegida>

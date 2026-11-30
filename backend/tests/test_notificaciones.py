@@ -74,7 +74,7 @@ def test_rn09_contenido_alerta_umbral(session, datos_prueba):
     assert alerta["estado"] == "simulada"
 
 # Comprueba que las notificaciones de liberación lleguen a los usuarios activos correspondientes.
-def test_rn09_destinatarios_liberacion_reserva(session, datos_prueba):
+def test_rn09_destinatarios_liberacion_reserva(session, datos_prueba, preventivo_prueba):
     datos_prueba(session, fisico=10)
 
     usuarios = [
@@ -121,6 +121,7 @@ def test_rn09_destinatarios_liberacion_reserva(session, datos_prueba):
     encargado = usuarios[0]
 
     datos = CrearReservaRequest(
+        mantenimientoPreventivoId=preventivo_prueba,
         codigoRepuesto="REP-1",
         cantidad=3,
         motivo="Mantenimiento preventivo",
@@ -155,7 +156,7 @@ def test_rn09_destinatarios_liberacion_reserva(session, datos_prueba):
     )
 
 # Comprueba que la notificación contenga los datos de la reserva liberada.
-def test_rn09_contenido_notificacion_liberacion(session, datos_prueba):
+def test_rn09_contenido_notificacion_liberacion(session, datos_prueba, preventivo_prueba):
     datos_prueba(session, fisico=10)
 
     encargado = Usuario(
@@ -171,6 +172,7 @@ def test_rn09_contenido_notificacion_liberacion(session, datos_prueba):
     session.refresh(encargado)
 
     datos = CrearReservaRequest(
+        mantenimientoPreventivoId=preventivo_prueba,
         codigoRepuesto="REP-1",
         cantidad=3,
         motivo="Mantenimiento preventivo",
@@ -201,7 +203,7 @@ def test_rn09_contenido_notificacion_liberacion(session, datos_prueba):
     assert "disponibilidad para el mantenimiento planificado" in notificacion["mensaje"]
 
 # Comprueba que un fallo en las notificaciones no impida liberar una reserva.
-def test_rn09_fallo_notificacion_no_revierte_liberacion(session, datos_prueba, monkeypatch):
+def test_rn09_fallo_notificacion_no_revierte_liberacion(session, datos_prueba, monkeypatch, preventivo_prueba):
     datos_prueba(session, fisico=10)
 
     encargado = Usuario(
@@ -217,6 +219,7 @@ def test_rn09_fallo_notificacion_no_revierte_liberacion(session, datos_prueba, m
     session.refresh(encargado)
 
     datos = CrearReservaRequest(
+        mantenimientoPreventivoId=preventivo_prueba,
         codigoRepuesto="REP-1",
         cantidad=3,
         motivo="Mantenimiento preventivo",
