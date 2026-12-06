@@ -13,7 +13,7 @@ from app.models.compras import PedidoCompra, PedidoItem, SolicitudCompra
 from app.models.usuario import Usuario
 from app.auth_dependencies import requiere_roles
 from app.services.notificaciones_compras import (
-    preparar_notificaciones_compra_urgente,
+    preparar_notificaciones_compra,
 )
 
 
@@ -104,7 +104,7 @@ def consultar_lista_compras(
 @router.post("/solicitudes", status_code=201)
 def registrar_solicitud_compra(
     datos: SolicitudCompraRequest,
-    usuario: Usuario = Depends(requiere_roles("mantenimiento")),
+    usuario: Usuario = Depends(requiere_roles("mantenimiento", "encargado")),
     session: Session = Depends(get_session),
 ):
     repuesto = session.get(Repuesto, datos.codigoRepuesto)
@@ -123,7 +123,7 @@ def registrar_solicitud_compra(
             detail="El motivo no puede estar vacío",
         )
 
-    if repuesto.stock_disponible >= datos.cantidadSolicitada:
+    if usuario.rol == "mantenimiento" and repuesto.stock_disponible >= datos.cantidadSolicitada:
         raise HTTPException(
             status_code=400,
             detail="Existe stock suficiente para la cantidad solicitada",
@@ -284,24 +284,21 @@ def generar_pedido_compra(
     # Si falla, el pedido ya generado no se pierde.
 
     notificaciones = []
-    estado_notificacion = "no_requerida"
+    try:
+        notificaciones = preparar_notificaciones_compra(
+            session,
+            pedido,
+        )
 
-    if datos.urgencia == "urgente":
-        try:
-            notificaciones = preparar_notificaciones_compra_urgente(
-                session,
-                pedido,
-            )
+        estado_notificacion = "simulada"
 
-            estado_notificacion = "simulada"
-
-        except Exception:
-            session.rollback()
-            logger.exception(
-                "Error al preparar notificaciones del pedido %s",
-                pedido.codigo,
-            )
-            estado_notificacion = "error"
+    except Exception:
+        session.rollback()
+        logger.exception(
+            "Error al preparar notificaciones del pedido %s",
+            pedido.codigo,
+        )
+        estado_notificacion = "error"
 
     # 11. Devolver el pedido generado.
     return {
