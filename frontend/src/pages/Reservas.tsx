@@ -223,6 +223,11 @@ export default function Reservas({ esEncargado }: { esEncargado: boolean }) {
               <p className="break-words"><strong>Motivo:</strong> {reserva.motivo}</p>
               <p><strong>Estado:</strong> {stockResultado.estado}</p>
               <ResumenStock {...stockResultado} />
+              {!liberacion && reserva.alertaUmbral && (
+                <p className="mt-3 rounded-lg bg-amber-50 p-3 text-amber-900">
+                  El stock disponible alcanzó el mínimo o quedó por debajo.
+                </p>
+              )}
               {liberacion && liberacion.notificaciones.length > 0 && <p className="mt-3">Aviso de liberación simulado.</p>}
             </div>
 

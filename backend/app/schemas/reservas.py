@@ -14,3 +14,4 @@ class ReservaCreadaResponse(CrearReservaRequest):
     stockFisico: int
     stockReservado: int
     stockDisponible: int
+    alertaUmbral: bool

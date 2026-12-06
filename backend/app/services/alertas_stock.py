@@ -14,14 +14,29 @@ def generar_alerta_umbral(
     session: Session,
     repuesto: Repuesto,
 ) -> list[dict]:
+    return notificar_alerta_umbral(
+        session,
+        codigo=repuesto.codigo,
+        nombre=repuesto.nombre,
+        stock_disponible=repuesto.stock_disponible,
+        umbral_minimo=repuesto.umbral_minimo,
+    )
+
+
+def notificar_alerta_umbral(
+    session: Session,
+    *,
+    codigo: str,
+    nombre: str,
+    stock_disponible: int,
+    umbral_minimo: int,
+) -> list[dict]:
     """
     RN-02: Detectar stock bajo umbral.
     RN-09: Simular la notificacion a los encargados.
     """
 
-    stock_disponible = repuesto.stock_disponible
-
-    if stock_disponible > repuesto.umbral_minimo:
+    if stock_disponible > umbral_minimo:
         return []
 
     destinatarios = session.exec(
@@ -36,16 +51,16 @@ def generar_alerta_umbral(
     for usuario in destinatarios:
         alerta = {
             "tipo": "umbral_minimo",
-            "codigoRepuesto": repuesto.codigo,
-            "nombreRepuesto": repuesto.nombre,
+            "codigoRepuesto": codigo,
+            "nombreRepuesto": nombre,
             "stockDisponible": stock_disponible,
-            "umbralMinimo": repuesto.umbral_minimo,
+            "umbralMinimo": umbral_minimo,
             "destinatario": usuario.email,
             "mensaje": (
-                f"El repuesto {repuesto.codigo} "
-                f"({repuesto.nombre}) alcanzo su umbral minimo. "
+                f"El repuesto {codigo} "
+                f"({nombre}) alcanzo su umbral minimo. "
                 f"Stock disponible: {stock_disponible}. "
-                f"Umbral: {repuesto.umbral_minimo}."
+                f"Umbral: {umbral_minimo}."
             ),
             "estado": "simulada",
         }
@@ -55,9 +70,9 @@ def generar_alerta_umbral(
         logger.warning(
             "ALERTA STOCK | Repuesto=%s | Disponible=%s | "
             "Umbral=%s | Destinatario=%s",
-            repuesto.codigo,
+            codigo,
             stock_disponible,
-            repuesto.umbral_minimo,
+            umbral_minimo,
             usuario.email,
         )
 

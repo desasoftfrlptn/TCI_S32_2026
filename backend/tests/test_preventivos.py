@@ -1,10 +1,11 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete
+from sqlalchemy import delete, event
 from sqlmodel import Session, select
 
 from app.database import engine
@@ -13,7 +14,7 @@ from app.models.mantenimiento import Maquina, MantenimientoPreventivo, UsoRepues
 from app.models.stock import MovimientoStock, Repuesto, Reserva
 from app.models.usuario import RolUsuario, Usuario
 from app.repositories import preventivos as repo
-from app.repositories.gerencia import sumar_unidades_consumidas
+from app.services import alertas_stock
 from main import app
 
 RUTA = "/api/mantenimientos-preventivos"
@@ -25,7 +26,7 @@ def escenario(session):
     # Usar conexiones reales para que el JWT y los bloqueos se prueben entre sesiones.
     with Session(engine) as db:
         db.add(Maquina(codigo=codigo, tag="HU008", nombre="Máquina de pruebas HU-008"))
-        db.add(Repuesto(codigo=codigo, nombre="Repuesto de pruebas HU-008", stock_fisico=10))
+        db.add(Repuesto(codigo=codigo, nombre="Repuesto de pruebas HU-008", stock_fisico=10, umbral_minimo=3))
         usuarios = [Usuario(nombre=rol.value, email=f"{codigo}-{rol.value}@example.test",
                             password_hash="solo-pruebas-jwt", rol=rol) for rol in RolUsuario]
         db.add_all(usuarios)
@@ -69,10 +70,10 @@ def reservar(escenario, preventivo_id, rol=RolUsuario.MANTENIMIENTO, cantidad=4)
     })
 
 
-def preparar_consumo(escenario):
+def preparar_consumo(escenario, cantidad=4):
     cliente, _, headers = escenario
     preventivo_id = planificar(escenario)
-    creada = reservar(escenario, preventivo_id)
+    creada = reservar(escenario, preventivo_id, cantidad=cantidad)
     assert creada.status_code == 201, creada.text
     assert creada.json()["mantenimientoPreventivoId"] == preventivo_id
     reserva_id = creada.json()["id"]
@@ -80,19 +81,125 @@ def preparar_consumo(escenario):
     return preventivo_id, reserva_id
 
 
-def test_flujo_hu008_y_estadisticas(escenario):
+@pytest.fixture
+def provocar_fallo_en_movimiento(escenario):
+    _, codigo, _ = escenario
+
+    def ejecutar_con_fallo(tipo, operacion):
+        def invalidar_tipo(_mapper, _connection, movimiento):
+            # PostgreSQL rechaza el INSERT de este movimiento por NOT NULL.
+            if movimiento.codigo_repuesto == codigo and movimiento.tipo == tipo:
+                movimiento.tipo = None
+
+        event.listen(MovimientoStock, "before_insert", invalidar_tipo)
+        try:
+            return operacion()
+        finally:
+            event.remove(MovimientoStock, "before_insert", invalidar_tipo)
+
+    return ejecutar_con_fallo
+
+
+@pytest.mark.parametrize(
+    ("cantidad", "disponible", "bajo_umbral"),
+    [(7, 3, True), (6, 4, False), (8, 2, True)],
+)
+def test_ld03_alerta_de_reserva_y_lista_de_compras(escenario, monkeypatch, cantidad, disponible, bajo_umbral):
+    cliente, codigo, headers = escenario
+    preventivo_id = planificar(escenario)
+    estado_al_emitir = []
+
+    def observar_emision(*_argumentos):
+        with Session(engine) as db:
+            repuesto = db.get(Repuesto, codigo)
+            reservas = db.exec(select(Reserva).where(Reserva.codigo_repuesto == codigo)).all()
+            movimientos = db.exec(select(MovimientoStock).where(MovimientoStock.codigo_repuesto == codigo)).all()
+            estado_al_emitir.append((repuesto.stock_disponible, len(reservas), len(movimientos)))
+
+    notificador = Mock(side_effect=observar_emision)
+    monkeypatch.setattr(alertas_stock.logger, "warning", notificador)
+
+    respuesta = reservar(escenario, preventivo_id, cantidad=cantidad)
+    assert respuesta.status_code == 201, respuesta.text
+    reserva = respuesta.json()
+    assert (reserva["stockFisico"], reserva["stockReservado"], reserva["stockDisponible"]) == (10, cantidad, disponible)
+    lista = cliente.get("/compras/lista", headers=headers[RolUsuario.ENCARGADO])
+    assert lista.status_code == 200, lista.text
+    assert cliente.get("/compras/lista", headers=headers[RolUsuario.MANTENIMIENTO]).status_code == 403
+    items = [item for item in lista.json()["repuestos"] if item["codigo"] == codigo]
+    if bajo_umbral:
+        assert len(items) == 1
+        assert items[0]["bajoUmbral"] is True
+        assert (items[0]["stockDisponible"], items[0]["umbralMinimo"]) == (disponible, 3)
+        notificador.assert_called_once()
+        assert notificador.call_args.args[1:] == (codigo, disponible, 3, f"{codigo}-encargado@example.test")
+        assert estado_al_emitir == [(disponible, 1, 1)]
+    else:
+        assert items == []
+        notificador.assert_not_called()
+    with Session(engine) as db:
+        repuesto = db.get(Repuesto, codigo)
+        guardada = db.get(Reserva, reserva["id"])
+        movimiento = db.exec(select(MovimientoStock).where(MovimientoStock.codigo_repuesto == codigo)).one()
+        assert (repuesto.stock_fisico, repuesto.stock_reservado, repuesto.stock_disponible) == (10, cantidad, disponible)
+        assert (guardada.estado, guardada.cantidad) == ("activa", cantidad)
+        assert (movimiento.tipo, movimiento.cantidad, movimiento.referencia) == ("reserva", cantidad, f"reserva:{guardada.id}")
+
+
+def test_ld03_reserva_revertida_no_emite_alerta(escenario, monkeypatch, provocar_fallo_en_movimiento):
+    cliente, codigo, headers = escenario
+    preventivo_id = planificar(escenario)
+    notificador = Mock()
+    monkeypatch.setattr(alertas_stock.logger, "warning", notificador)
+
+    respuesta = provocar_fallo_en_movimiento("reserva", lambda: reservar(escenario, preventivo_id, cantidad=7))
+    assert respuesta.status_code == 500, respuesta.text
+    notificador.assert_not_called()
+    lista = cliente.get("/compras/lista", headers=headers[RolUsuario.ENCARGADO])
+    assert lista.status_code == 200, lista.text
+    assert all(item["codigo"] != codigo for item in lista.json()["repuestos"])
+    with Session(engine) as db:
+        repuesto = db.get(Repuesto, codigo)
+        assert (repuesto.stock_fisico, repuesto.stock_reservado, repuesto.stock_disponible) == (10, 0, 10)
+        assert db.exec(select(Reserva).where(Reserva.codigo_repuesto == codigo)).all() == []
+        assert db.exec(select(MovimientoStock).where(MovimientoStock.codigo_repuesto == codigo)).all() == []
+
+
+def test_ld03_fallo_al_emitir_conserva_reserva_confirmada(escenario, monkeypatch):
+    cliente, codigo, headers = escenario
+    preventivo_id = planificar(escenario)
+    notificador = Mock(side_effect=RuntimeError("Fallo simulado del notificador"))
+    monkeypatch.setattr(alertas_stock.logger, "warning", notificador)
+
+    respuesta = reservar(escenario, preventivo_id, cantidad=7)
+    assert respuesta.status_code == 201, respuesta.text
+    assert respuesta.json()["alertaUmbral"] is True
+    notificador.assert_called_once()
+    lista = cliente.get("/compras/lista", headers=headers[RolUsuario.ENCARGADO])
+    assert lista.status_code == 200, lista.text
+    assert any(item["codigo"] == codigo and item["stockDisponible"] == 3 for item in lista.json()["repuestos"])
+    with Session(engine) as db:
+        assert db.get(Reserva, respuesta.json()["id"]).estado == "activa"
+
+
+@pytest.mark.parametrize("cantidad", [4, 3])
+def test_flujo_hu008_y_estadisticas(escenario, cantidad):
     cliente, codigo, headers = escenario
     tecnico = headers[RolUsuario.MANTENIMIENTO]
     jefe = headers[RolUsuario.ENCARGADO]
+    gerencia = headers[RolUsuario.GERENCIA]
     preventivo_id = planificar(escenario)
     ruta = f"{RUTA}/{preventivo_id}"
     assert any(maquina["codigo"] == codigo for maquina in cliente.get(f"{RUTA}/maquinas", headers=jefe).json())
     assert cliente.get(ruta, headers=tecnico).json()["id"] == preventivo_id
     assert any(plan["id"] == preventivo_id for plan in cliente.get(RUTA, params={"estado": "planificado"}, headers=tecnico).json())
     assert cliente.post(f"{ruta}/finalizar", headers=tecnico).status_code == 409
-    reserva = reservar(escenario, preventivo_id, RolUsuario.ENCARGADO).json()
+    respuesta_reserva = reservar(escenario, preventivo_id, RolUsuario.ENCARGADO, cantidad=cantidad)
+    assert respuesta_reserva.status_code == 201, respuesta_reserva.text
+    reserva = respuesta_reserva.json()
     reserva_id = reserva["id"]
-    assert (reserva["stockFisico"], reserva["stockReservado"], reserva["stockDisponible"]) == (10, 4, 6)
+    disponible = 10 - cantidad
+    assert (reserva["stockFisico"], reserva["stockReservado"], reserva["stockDisponible"]) == (10, cantidad, disponible)
     consumir = f"{ruta}/reservas/{reserva_id}/utilizar"
     assert cliente.post(consumir, headers=tecnico).status_code == 409
     assert cliente.post(f"{ruta}/iniciar", headers=tecnico).json()["estado"] == "en_curso"
@@ -101,33 +208,60 @@ def test_flujo_hu008_y_estadisticas(escenario):
     assert cliente.post(f"{ruta}/finalizar", headers=tecnico).status_code == 409
     assert [item["id"] for item in cliente.get(f"{ruta}/reservas", headers=tecnico).json()] == [reserva_id]
     assert cliente.post(consumir, headers=tecnico, json={"cantidad": 1}).status_code == 422
-    with Session(engine) as db:
-        antes = sumar_unidades_consumidas(db)
+    estadisticas = cliente.get("/gerencia/estadisticas", headers=gerencia)
+    assert estadisticas.status_code == 200, estadisticas.text
+    antes = estadisticas.json()["unidadesConsumidas"]
 
     respuesta = cliente.post(consumir, headers=tecnico)
     assert respuesta.status_code == 201, respuesta.text
     consumo = respuesta.json()
-    assert (consumo["cantidad"], consumo["stockFisico"], consumo["stockReservado"], consumo["stockDisponible"]) == (4, 6, 0, 6)
+    assert (consumo["cantidad"], consumo["stockFisico"], consumo["stockReservado"], consumo["stockDisponible"]) == (
+        cantidad, disponible, 0, disponible,
+    )
     assert consumo["estado"] == "consumida"
     assert cliente.post(consumir, headers=tecnico).status_code == 409
     assert cliente.post(f"/reservas/{reserva_id}/liberar", headers=jefe).status_code == 409
 
     with Session(engine) as db:
+        repuesto = db.get(Repuesto, codigo)
+        assert (repuesto.stock_fisico, repuesto.stock_reservado, repuesto.stock_disponible) == (disponible, 0, disponible)
+        assert db.get(Reserva, reserva_id).estado == "consumida"
         uso = db.exec(select(UsoRepuesto).where(UsoRepuesto.codigo_repuesto == codigo)).one()
         salida = db.exec(select(MovimientoStock).where(MovimientoStock.codigo_repuesto == codigo,
                                                      MovimientoStock.tipo == "salida")).one()
         assert (uso.id, uso.reparacion_id, uso.reserva_id, uso.mantenimiento_preventivo_id, uso.cantidad) == (
-            consumo["usoId"], None, reserva_id, preventivo_id, 4,
+            consumo["usoId"], None, reserva_id, preventivo_id, cantidad,
         )
         assert (salida.id, salida.cantidad, salida.referencia) == (
-            consumo["movimientoId"], 4, f"preventivo:{preventivo_id};reserva:{reserva_id};uso:{uso.id}",
+            consumo["movimientoId"], cantidad, f"preventivo:{preventivo_id};reserva:{reserva_id};uso:{uso.id}",
         )
-        assert sumar_unidades_consumidas(db) == antes + 4
+
+    estadisticas = cliente.get("/gerencia/estadisticas", headers=gerencia)
+    assert estadisticas.status_code == 200, estadisticas.text
+    assert estadisticas.json()["unidadesConsumidas"] == antes + cantidad
 
     assert cliente.post(f"{ruta}/finalizar", headers=tecnico).json()["estado"] == "finalizado"
     assert cliente.post(f"{ruta}/finalizar", headers=tecnico).status_code == 409
     assert cliente.post(consumir, headers=tecnico).status_code == 409
     assert reservar(escenario, preventivo_id).status_code == 409
+
+
+def test_ld02_fallo_al_guardar_movimiento_revierte_consumo(escenario, provocar_fallo_en_movimiento):
+    cliente, codigo, headers = escenario
+    preventivo_id, reserva_id = preparar_consumo(escenario, cantidad=3)
+    ruta = f"{RUTA}/{preventivo_id}/reservas/{reserva_id}/utilizar"
+    tecnico = headers[RolUsuario.MANTENIMIENTO]
+
+    respuesta = provocar_fallo_en_movimiento("salida", lambda: cliente.post(ruta, headers=tecnico))
+    assert respuesta.status_code == 500, respuesta.text
+    with Session(engine) as db:
+        repuesto = db.get(Repuesto, codigo)
+        assert (repuesto.stock_fisico, repuesto.stock_reservado, repuesto.stock_disponible) == (10, 3, 7)
+        assert db.get(Reserva, reserva_id).estado == "activa"
+        assert db.exec(select(UsoRepuesto).where(UsoRepuesto.reserva_id == reserva_id)).all() == []
+        movimientos = db.exec(select(MovimientoStock).where(MovimientoStock.codigo_repuesto == codigo)).all()
+        assert [(movimiento.tipo, movimiento.cantidad) for movimiento in movimientos] == [("reserva", 3)]
+    assert cliente.post(ruta, headers=tecnico).status_code == 201
 
 
 def test_reservas_ajenas_historicas_y_liberadas(escenario):
