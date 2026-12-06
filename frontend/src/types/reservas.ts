@@ -14,6 +14,7 @@ interface StockReserva {
 export interface ReservaCreada extends CrearReservaRequest, StockReserva {
   id: number
   estado: string
+  alertaUmbral: boolean
 }
 
 export interface ReservaLiberada extends StockReserva {

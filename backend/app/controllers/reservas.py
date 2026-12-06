@@ -10,6 +10,7 @@ from app.models.stock import Repuesto, Reserva, MovimientoStock
 from app.models.usuario import RolUsuario, Usuario
 from app.repositories.usos import bloquear_repuesto
 from app.schemas.reservas import CrearReservaRequest, ReservaCreadaResponse
+from app.services.alertas_stock import notificar_alerta_umbral
 from app.services.preventivos import ConflictoPreventivo, PreventivoNoEncontrado, bloquear_planificable
 from app.services.notificaciones_reservas import (
     preparar_notificaciones_liberacion,
@@ -95,19 +96,24 @@ def crear_reserva(
             )
         )
 
+        # Capturar el stock de esta operación mientras el repuesto sigue bloqueado.
+        stock_disponible = repuesto.stock_disponible
+        umbral_minimo = repuesto.umbral_minimo
+        codigo_repuesto = repuesto.codigo
+        nombre_repuesto = repuesto.nombre
         resultado = {
             "id": reserva.id,
             "mantenimientoPreventivoId": reserva.mantenimiento_preventivo_id,
-            "codigoRepuesto": reserva.codigo_repuesto,
+            "codigoRepuesto": codigo_repuesto,
             "cantidad": reserva.cantidad,
             "motivo": reserva.motivo,
             "estado": reserva.estado,
             "stockFisico": repuesto.stock_fisico,
             "stockReservado": repuesto.stock_reservado,
-            "stockDisponible": repuesto.stock_disponible,
+            "stockDisponible": stock_disponible,
+            "alertaUmbral": stock_disponible <= umbral_minimo,
         }
         session.commit()
-        return resultado
 
     except (HTTPException, ConflictoPreventivo, PreventivoNoEncontrado):
         session.rollback()
@@ -120,6 +126,20 @@ def crear_reserva(
             status_code=500,
             detail="No se pudo crear la reserva",
         )
+
+    try:
+        notificar_alerta_umbral(
+            session,
+            codigo=codigo_repuesto,
+            nombre=nombre_repuesto,
+            stock_disponible=stock_disponible,
+            umbral_minimo=umbral_minimo,
+        )
+    except Exception:
+        logger.exception("No se pudo generar la alerta de umbral para %s", codigo_repuesto)
+        session.rollback()
+
+    return resultado
 
 
 # ============================================================
