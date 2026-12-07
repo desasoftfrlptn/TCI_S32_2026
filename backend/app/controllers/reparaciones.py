@@ -9,19 +9,23 @@ from app.auth_dependencies import (
     obtener_usuario_actual,
     requiere_roles,
 )
+
 from app.database import get_session
 from app.models.mantenimiento import Incidencia, Reparacion
 from app.models.usuario import RolUsuario, Usuario
+
 from app.repositories.usos import (
     buscar_reparacion,
     listar_reparaciones,
 )
+
 from app.services.usos import (
     ConflictoUso,
     DatosInvalidos,
     NoEncontrado,
     registrar_uso,
 )
+
 
 router = APIRouter(tags=["Reparaciones"])
 
@@ -105,7 +109,10 @@ def obtener_reparacion(
     session: Session = Depends(get_session),
     usuario: Usuario = Depends(obtener_usuario_actual),
 ):
-    resultado = buscar_reparacion(session, reparacionId)
+    resultado = buscar_reparacion(
+        session,
+        reparacionId
+    )
 
     if resultado is None:
         raise HTTPException(
@@ -184,8 +191,10 @@ def iniciar_reparacion(
     try:
         session.commit()
         session.refresh(nueva_reparacion)
+
     except IntegrityError:
         session.rollback()
+
         raise HTTPException(
             status_code=409,
             detail="No se pudo iniciar la reparación",
@@ -204,26 +213,26 @@ def iniciar_reparacion(
     "/reparaciones/{reparacionId}/usos",
     status_code=201,
     response_model=UsoResponse,
-    dependencies=[
-        Depends(
-            requiere_roles(
-                RolUsuario.MANTENIMIENTO,
-                RolUsuario.ENCARGADO,
-            )
-        )
-    ],
 )
 def registrar_uso_repuesto(
     datos: UsoRequest,
     reparacionId: int = Path(ge=1),
     session: Session = Depends(get_session),
+    usuario: Usuario = Depends(
+        requiere_roles(
+            RolUsuario.MANTENIMIENTO,
+            RolUsuario.ENCARGADO,
+        )
+    ),
 ):
     try:
+        # LD-05: identificar al responsable del consumo.
         return registrar_uso(
             session,
             reparacionId,
             datos.codigoRepuesto,
             datos.cantidad,
+            usuario_id=usuario.id
         )
 
     except NoEncontrado as error:

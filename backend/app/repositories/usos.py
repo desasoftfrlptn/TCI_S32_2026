@@ -22,7 +22,8 @@ def buscar_reparacion(session: Session, reparacion_id: int):
         .where(Reparacion.id == reparacion_id)
     )
     return session.exec(consulta).first()
-    
+
+
 # Bloquear la reparación para evitar consumos durante su cierre.
 def bloquear_reparacion(session: Session, reparacion_id: int):
     consulta = (
@@ -35,12 +36,17 @@ def bloquear_reparacion(session: Session, reparacion_id: int):
 
 def buscar_repuesto(session: Session, codigo: str):
     repuesto = session.get(Repuesto, codigo)
+
     if repuesto is None:
         return None
 
     ubicacion = None
+
     if repuesto.ubicacion_codigo:
-        ubicacion = session.get(Ubicacion, repuesto.ubicacion_codigo)
+        ubicacion = session.get(
+            Ubicacion,
+            repuesto.ubicacion_codigo
+        )
 
     return repuesto, ubicacion
 
@@ -54,16 +60,35 @@ def bloquear_repuesto(session: Session, codigo: str):
     return session.exec(consulta).first()
 
 
-def guardar_uso(session: Session, reparacion_id: int, codigo: str, cantidad: int):
-    session.add(UsoRepuesto(
+# LD-05: Registrar consumo y responsable de la operación.
+def guardar_uso(
+    session: Session,
+    reparacion_id: int,
+    codigo: str,
+    cantidad: int,
+    usuario_id: int | None = None
+) -> UsoRepuesto:
+
+    uso = UsoRepuesto(
         reparacion_id=reparacion_id,
         codigo_repuesto=codigo,
         cantidad=cantidad,
-    ))
+        usuario_id=usuario_id
+    )
 
-    session.add(MovimientoStock(
+    session.add(uso)
+
+    # Obtener el identificador sin confirmar la transacción.
+    session.flush()
+
+    movimiento = MovimientoStock(
         codigo_repuesto=codigo,
         tipo="salida",
         cantidad=cantidad,
         referencia=f"reparacion:{reparacion_id}",
-    ))
+        usuario_id=usuario_id
+    )
+
+    session.add(movimiento)
+
+    return uso

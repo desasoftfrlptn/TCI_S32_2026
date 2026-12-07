@@ -1,3 +1,4 @@
+
 // Estados permitidos de una incidencia.
 export type EstadoIncidencia =
   | 'reportada'
@@ -21,4 +22,14 @@ export interface Incidencia {
 // Datos enviados para actualizar el estado.
 export interface IncidenciaActualizarEstado {
   estado: EstadoIncidencia
+  informe_resolucion?: string
+}
+
+// LD-05 - RN-09: Informe de resolución.
+export interface InformeResolucion {
+  id: number
+  reparacion_id: number
+  usuario_id: number
+  descripcion: string
+  fecha_hora: string
 }

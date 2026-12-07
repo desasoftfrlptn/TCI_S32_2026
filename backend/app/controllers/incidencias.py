@@ -1,17 +1,35 @@
 
+import logging
+
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 from sqlmodel import Session, select
-from datetime import datetime, timezone
 
 from app.auth_dependencies import (
     obtener_usuario_actual,
-    requiere_roles,
+    requiere_roles
 )
+
 from app.database import get_session
-from app.models.mantenimiento import Incidencia, Maquina , Reparacion
+
+from app.models.mantenimiento import (
+    Incidencia,
+    Maquina,
+    Reparacion,
+    InformeResolucion
+)
+
 from app.models.usuario import RolUsuario, Usuario
 
+from app.services.notificaciones_incidencias import (
+    notificar_incidencia_reportada,
+    notificar_informe_resolucion
+)
+
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/incidencias",
@@ -19,11 +37,8 @@ router = APIRouter(
 )
 
 
-# --------------------------------------------------
-# MODELOS DE ENTRADA
-# --------------------------------------------------
-
 class IncidenciaCrear(BaseModel):
+
     codigo_maquina: str = Field(min_length=1)
     descripcion: str = Field(min_length=5)
     turno: str
@@ -31,6 +46,7 @@ class IncidenciaCrear(BaseModel):
     @field_validator("codigo_maquina", "descripcion")
     @classmethod
     def validar_texto(cls, valor: str) -> str:
+
         valor = valor.strip()
 
         if not valor:
@@ -41,6 +57,7 @@ class IncidenciaCrear(BaseModel):
     @field_validator("turno")
     @classmethod
     def validar_turno(cls, valor: str) -> str:
+
         valor = valor.strip().lower()
 
         if valor not in ["mañana", "tarde", "noche"]:
@@ -52,33 +69,27 @@ class IncidenciaCrear(BaseModel):
 
 
 class IncidenciaActualizarEstado(BaseModel):
+
     estado: str
+    informe_resolucion: str | None = None
 
-
-# --------------------------------------------------
-# CONSULTAR INCIDENCIAS
-# --------------------------------------------------
 
 @router.get("/")
 def listar_incidencias(
     session: Session = Depends(get_session),
     usuario: Usuario = Depends(obtener_usuario_actual)
 ):
+
     consulta = select(Incidencia)
 
-    # Los operarios solamente ven sus incidencias.
-    # Los demás roles pueden consultar todas.
     if usuario.rol == RolUsuario.OPERARIO:
+
         consulta = consulta.where(
             Incidencia.usuario_reportante_id == usuario.id
         )
 
     return session.exec(consulta).all()
 
-
-# --------------------------------------------------
-# REPORTAR INCIDENCIA - OPERARIO
-# --------------------------------------------------
 
 @router.post("/", status_code=201)
 def crear_incidencia(
@@ -88,7 +99,7 @@ def crear_incidencia(
         requiere_roles(RolUsuario.OPERARIO)
     )
 ):
-    # Verificar que la máquina exista
+
     maquina = session.get(
         Maquina,
         datos.codigo_maquina
@@ -100,7 +111,6 @@ def crear_incidencia(
             detail="La máquina indicada no existe"
         )
 
-    # Registrar automáticamente al usuario autenticado
     nueva_incidencia = Incidencia(
         codigo_maquina=datos.codigo_maquina,
         descripcion=datos.descripcion,
@@ -112,12 +122,29 @@ def crear_incidencia(
     session.commit()
     session.refresh(nueva_incidencia)
 
+    incidencia_id = nueva_incidencia.id
+
+    # RN-09: Notificación de incidencia reportada.
+    try:
+
+        notificar_incidencia_reportada(
+            session,
+            nueva_incidencia
+        )
+
+    except Exception:
+
+        session.rollback()
+
+        logger.exception(
+            "No se pudo notificar la incidencia %s",
+            incidencia_id
+        )
+
+        session.refresh(nueva_incidencia)
+
     return nueva_incidencia
 
-
-# --------------------------------------------------
-# CONSULTAR UNA INCIDENCIA
-# --------------------------------------------------
 
 @router.get("/{incidencia_id}")
 def obtener_incidencia(
@@ -125,6 +152,7 @@ def obtener_incidencia(
     session: Session = Depends(get_session),
     usuario: Usuario = Depends(obtener_usuario_actual)
 ):
+
     incidencia = session.get(
         Incidencia,
         incidencia_id
@@ -136,7 +164,6 @@ def obtener_incidencia(
             detail="La incidencia no existe"
         )
 
-    # Un operario no puede consultar incidencias ajenas
     if (
         usuario.rol == RolUsuario.OPERARIO
         and incidencia.usuario_reportante_id != usuario.id
@@ -149,9 +176,52 @@ def obtener_incidencia(
     return incidencia
 
 
-# --------------------------------------------------
-# ACTUALIZAR ESTADO - MANTENIMIENTO
-# --------------------------------------------------
+@router.get("/{incidencia_id}/informe")
+def obtener_informe_resolucion(
+    incidencia_id: int,
+    session: Session = Depends(get_session),
+    usuario: Usuario = Depends(obtener_usuario_actual)
+):
+
+    incidencia = session.get(
+        Incidencia,
+        incidencia_id
+    )
+
+    if incidencia is None:
+        raise HTTPException(
+            status_code=404,
+            detail="La incidencia no existe"
+        )
+
+    if (
+        usuario.rol == RolUsuario.OPERARIO
+        and incidencia.usuario_reportante_id != usuario.id
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="No tenés permiso para consultar este informe"
+        )
+
+    informe = session.exec(
+        select(InformeResolucion)
+        .join(
+            Reparacion,
+            InformeResolucion.reparacion_id == Reparacion.id
+        )
+        .where(
+            Reparacion.incidencia_id == incidencia_id
+        )
+    ).first()
+
+    if informe is None:
+        raise HTTPException(
+            status_code=404,
+            detail="La incidencia no tiene informe de resolución"
+        )
+
+    return informe
+
 
 @router.patch("/{incidencia_id}/estado")
 def actualizar_estado_incidencia(
@@ -162,8 +232,10 @@ def actualizar_estado_incidencia(
         requiere_roles(RolUsuario.MANTENIMIENTO)
     )
 ):
-    incidencia = session.exec( 
-        select(Incidencia).where(Incidencia.id == incidencia_id)
+
+    incidencia = session.exec(
+        select(Incidencia)
+        .where(Incidencia.id == incidencia_id)
         .with_for_update()
     ).first()
 
@@ -184,38 +256,93 @@ def actualizar_estado_incidencia(
             status_code=400,
             detail="Estado de incidencia no válido"
         )
-    # Comprobar que la incidencia esté en reparación antes de finalizarla.
-    if incidencia.estado != "en_reparacion" or datos.estado != "resuelta":
+
+    if (
+        incidencia.estado != "en_reparacion"
+        or datos.estado != "resuelta"
+    ):
         raise HTTPException(
             status_code=409,
             detail="Solo se pueden finalizar incidencias en reparación"
         )
-    # Buscar y bloquear la reparación asociada a la incidencia.
+
     reparacion = session.exec(
         select(Reparacion)
-        .where(Reparacion.incidencia_id == incidencia_id)
+        .where(
+            Reparacion.incidencia_id == incidencia_id
+        )
         .with_for_update()
     ).first()
 
-    # Comprobar que exista una reparación en curso.
-    if reparacion is None or reparacion.estado != "en_reparacion":
+    if (
+        reparacion is None
+        or reparacion.estado != "en_reparacion"
+    ):
         raise HTTPException(
             status_code=409,
             detail="No existe una reparación activa para esta incidencia"
         )
 
-    # Finalizar la reparación asociada.
+    descripcion_informe = (
+        datos.informe_resolucion or ""
+    ).strip()
+
+    if len(descripcion_informe) < 5:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "El informe de resolución debe contener "
+                "al menos 5 caracteres"
+            )
+        )
+
+    # LD-05: Persistencia del informe de resolución.
+    fecha_resolucion = datetime.now(timezone.utc)
+
+    informe = InformeResolucion(
+        reparacion_id=reparacion.id,
+        usuario_id=usuario.id,
+        descripcion=descripcion_informe,
+        fecha_hora=fecha_resolucion
+    )
+
+    session.add(informe)
+
+    # Cerrar la reparación.
     reparacion.estado = "cerrada"
+
     session.add(reparacion)
 
-    # Registrar la fecha de cierre de la incidencia.
-    incidencia.fecha_cierre = datetime.now(timezone.utc)
-
+    # Resolver la incidencia.
+    incidencia.fecha_cierre = fecha_resolucion
     incidencia.estado = datos.estado
 
     session.add(incidencia)
+
+    # Guardar todas las operaciones en una transacción.
     session.commit()
+
     session.refresh(incidencia)
+    session.refresh(informe)
+
+    # RN-09: Notificar después de persistir el informe.
+    try:
+
+        notificar_informe_resolucion(
+            session,
+            incidencia,
+            informe
+        )
+
+    except Exception:
+
+        session.rollback()
+
+        logger.exception(
+            "No se pudo notificar la resolución de la incidencia %s",
+            incidencia_id
+        )
+
+        session.refresh(incidencia)
 
     return incidencia
-
