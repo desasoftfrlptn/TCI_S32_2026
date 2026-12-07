@@ -1,10 +1,88 @@
 import { useEffect, useState } from 'react'
+import { obtenerToken } from '../services/authApi'
 import type { Incidencia } from '../types/incidencias'
 import {
   listarIncidencias,
   iniciarReparacion,
   actualizarEstadoIncidencia
 } from '../services/incidenciasApi'
+
+const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:8001'
+
+function Fotografia({ id, nombre, indice }: { id: number; nombre: string; indice: number }) {
+  const [url, setUrl] = useState('')
+  const [error, setError] = useState('')
+  const [ampliada, setAmpliada] = useState(false)
+
+  useEffect(() => {
+    const controlador = new AbortController()
+    let temporal = ''
+    let activo = true
+    setUrl('')
+    setError('')
+    async function cargar() {
+      try {
+        const token = obtenerToken()
+        if (!token) throw new Error('Tu sesión no está activa.')
+        const respuesta = await fetch(
+          `${API_URL}/api/incidencias/${id}/fotos/${encodeURIComponent(nombre)}`,
+          { headers: { Authorization: `Bearer ${token}` }, signal: controlador.signal }
+        )
+        if (!respuesta.ok) throw new Error(`No se pudo recuperar la fotografía (${respuesta.status}).`)
+        const imagen = await respuesta.blob()
+        if (!activo) return
+        temporal = URL.createObjectURL(imagen)
+        setUrl(temporal)
+      } catch (e) {
+        if (activo) setError(e instanceof Error ? e.message : 'No se pudo cargar la imagen.')
+      }
+    }
+    void cargar()
+    return () => {
+      activo = false
+      controlador.abort()
+      if (temporal) URL.revokeObjectURL(temporal)
+    }
+  }, [id, nombre])
+
+  if (error) return <p role="alert" className="text-sm text-red-700">{error}</p>
+  if (!url) return <p className="text-sm text-slate-500">Cargando fotografía...</p>
+
+  return (
+    <div>
+      <button type="button" onClick={() => setAmpliada(!ampliada)}
+        aria-expanded={ampliada}
+        className="w-full rounded-lg border border-slate-200 p-1 focus-visible:outline-2 focus-visible:outline-primary">
+        <img src={url} alt={`Fotografía ${indice + 1} de la incidencia ${id}`}
+          className={`w-full rounded-md object-contain ${ampliada ? 'max-h-[70vh]' : 'h-32'}`}
+          onError={() => setError('No se pudo visualizar la fotografía.')} />
+        <span className="block py-1 text-xs text-primary">{ampliada ? 'Reducir imagen' : 'Ampliar imagen'}</span>
+      </button>
+    </div>
+  )
+}
+
+function RegistroFotografico({ incidencia }: { incidencia: Incidencia }) {
+  const [visible, setVisible] = useState(false)
+  const fotos = incidencia.fotos ?? []
+  return (
+    <section className="rounded-lg border border-slate-200 p-4">
+      <p className="text-xs font-bold uppercase text-slate-500">Registro fotográfico</p>
+      <p className="mt-2 text-sm">{fotos.length === 0 ? 'Sin fotografías adjuntas.' : `${fotos.length} ${fotos.length === 1 ? 'fotografía' : 'fotografías'}`}</p>
+      {fotos.length > 0 && (
+        <>
+          <button type="button" aria-expanded={visible} onClick={() => setVisible(!visible)}
+            className="mt-3 rounded-lg border border-primary px-3 py-2 text-sm font-semibold text-primary hover:bg-slate-50">
+            {visible ? 'Ocultar fotografías' : 'Ver fotografías'}
+          </button>
+          {visible && <div className="mt-3 space-y-3">
+            {fotos.map((nombre, indice) => <Fotografia key={`${nombre}-${indice}`} id={incidencia.id} nombre={nombre} indice={indice} />)}
+          </div>}
+        </>
+      )}
+    </section>
+  )
+}
 
 export default function GestionarIncidencias() {
   const [incidencias, setIncidencias] = useState<Incidencia[]>([])
@@ -255,6 +333,8 @@ export default function GestionarIncidencias() {
                   </p>
 
                 </div>
+
+                <RegistroFotografico incidencia={incidencia} />
 
                 <p>
                   <strong>Turno:</strong>{' '}

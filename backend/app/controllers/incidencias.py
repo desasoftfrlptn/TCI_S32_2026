@@ -1,6 +1,7 @@
-
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, field_validator
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse
+from starlette.datastructures import UploadFile
+from pydantic import BaseModel, Field, field_validator, ValidationError
 from sqlmodel import Session, select
 from datetime import datetime, timezone
 
@@ -9,8 +10,14 @@ from app.auth_dependencies import (
     requiere_roles,
 )
 from app.database import get_session
-from app.models.mantenimiento import Incidencia, Maquina , Reparacion
+from app.models.mantenimiento import Incidencia, Maquina, Reparacion
 from app.models.usuario import RolUsuario, Usuario
+
+from app.services.fotografias import (
+    guardar_fotografias,
+    eliminar_fotografias,
+    DIRECTORIO_FOTOS,
+)
 
 
 router = APIRouter(
@@ -81,35 +88,95 @@ def listar_incidencias(
 # --------------------------------------------------
 
 @router.post("/", status_code=201)
-def crear_incidencia(
-    datos: IncidenciaCrear,
+async def crear_incidencia(
+    request: Request,
     session: Session = Depends(get_session),
     usuario: Usuario = Depends(
         requiere_roles(RolUsuario.OPERARIO)
     )
 ):
-    # Verificar que la máquina exista
-    maquina = session.get(
-        Maquina,
-        datos.codigo_maquina
-    )
+    fotos = []
+    formulario = None
+    nombres_fotos = []
 
-    if maquina is None:
-        raise HTTPException(
-            status_code=404,
-            detail="La máquina indicada no existe"
+    try:
+        # Identificar el tipo de solicitud.
+        tipo = request.headers.get("content-type", "")
+
+        # Recibir datos y fotografías mediante formulario.
+        if tipo.startswith("multipart/form-data"):
+
+            formulario = await request.form(max_files=3)
+
+            datos = IncidenciaCrear(
+                codigo_maquina=formulario.get("codigo_maquina"),
+                descripcion=formulario.get("descripcion"),
+                turno=formulario.get("turno")
+            )
+
+            fotos = formulario.getlist("fotos")
+
+            if any(
+                not isinstance(foto, UploadFile)
+                for foto in fotos
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Las fotografías deben ser archivos"
+                )
+
+        # Mantener compatibilidad con solicitudes JSON.
+        else:
+            datos = IncidenciaCrear.model_validate(
+                await request.json()
+            )
+
+        # Verificar que la máquina exista.
+        maquina = session.get(
+            Maquina,
+            datos.codigo_maquina
         )
 
-    # Registrar automáticamente al usuario autenticado
-    nueva_incidencia = Incidencia(
-        codigo_maquina=datos.codigo_maquina,
-        descripcion=datos.descripcion,
-        turno=datos.turno,
-        usuario_reportante_id=usuario.id
-    )
+        if maquina is None:
+            raise HTTPException(
+                status_code=404,
+                detail="La máquina indicada no existe"
+            )
 
-    session.add(nueva_incidencia)
-    session.commit()
+        # Validar y almacenar las fotografías.
+        nombres_fotos = guardar_fotografias(fotos)
+
+        # Registrar automáticamente al usuario autenticado.
+        nueva_incidencia = Incidencia(
+            codigo_maquina=datos.codigo_maquina,
+            descripcion=datos.descripcion,
+            turno=datos.turno,
+            usuario_reportante_id=usuario.id,
+            fotos=nombres_fotos
+        )
+
+        session.add(nueva_incidencia)
+        session.commit()
+
+    except (ValidationError, ValueError):
+        session.rollback()
+        eliminar_fotografias(nombres_fotos)
+
+        raise HTTPException(
+            status_code=422,
+            detail="Los datos de la incidencia no son válidos"
+        )
+
+    except Exception:
+        session.rollback()
+        eliminar_fotografias(nombres_fotos)
+        raise
+
+    finally:
+        # Cerrar los archivos temporales recibidos.
+        if formulario is not None:
+            await formulario.close()
+
     session.refresh(nueva_incidencia)
 
     return nueva_incidencia
@@ -136,7 +203,7 @@ def obtener_incidencia(
             detail="La incidencia no existe"
         )
 
-    # Un operario no puede consultar incidencias ajenas
+    # Un operario no puede consultar incidencias ajenas.
     if (
         usuario.rol == RolUsuario.OPERARIO
         and incidencia.usuario_reportante_id != usuario.id
@@ -147,6 +214,61 @@ def obtener_incidencia(
         )
 
     return incidencia
+
+
+# --------------------------------------------------
+# CONSULTAR FOTOGRAFÍA DE UNA INCIDENCIA
+# --------------------------------------------------
+
+@router.get("/{incidencia_id}/fotos/{nombre}")
+def obtener_fotografia(
+    incidencia_id: int,
+    nombre: str,
+    session: Session = Depends(get_session),
+    usuario: Usuario = Depends(obtener_usuario_actual)
+):
+    incidencia = session.get(
+        Incidencia,
+        incidencia_id
+    )
+
+    if incidencia is None:
+        raise HTTPException(
+            status_code=404,
+            detail="La incidencia no existe"
+        )
+
+    # Un operario no puede consultar fotografías ajenas.
+    if (
+        usuario.rol == RolUsuario.OPERARIO
+        and incidencia.usuario_reportante_id != usuario.id
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="No tenés permiso para consultar esta fotografía"
+        )
+
+    # Verificar que la fotografía pertenezca a la incidencia.
+    if nombre not in incidencia.fotos:
+        raise HTTPException(
+            status_code=404,
+            detail="La fotografía no existe"
+        )
+
+    ruta = DIRECTORIO_FOTOS / nombre
+
+    # Verificar que el archivo exista y esté dentro
+    # del directorio autorizado.
+    if (
+        ruta.resolve().parent != DIRECTORIO_FOTOS.resolve()
+        or not ruta.is_file()
+    ):
+        raise HTTPException(
+            status_code=404,
+            detail="La fotografía no está disponible"
+        )
+
+    return FileResponse(ruta)
 
 
 # --------------------------------------------------
@@ -162,8 +284,9 @@ def actualizar_estado_incidencia(
         requiere_roles(RolUsuario.MANTENIMIENTO)
     )
 ):
-    incidencia = session.exec( 
-        select(Incidencia).where(Incidencia.id == incidencia_id)
+    incidencia = session.exec(
+        select(Incidencia)
+        .where(Incidencia.id == incidencia_id)
         .with_for_update()
     ).first()
 
@@ -184,13 +307,19 @@ def actualizar_estado_incidencia(
             status_code=400,
             detail="Estado de incidencia no válido"
         )
-    # Comprobar que la incidencia esté en reparación antes de finalizarla.
-    if incidencia.estado != "en_reparacion" or datos.estado != "resuelta":
+
+    # Comprobar que la incidencia esté en reparación
+    # antes de finalizarla.
+    if (
+        incidencia.estado != "en_reparacion"
+        or datos.estado != "resuelta"
+    ):
         raise HTTPException(
             status_code=409,
             detail="Solo se pueden finalizar incidencias en reparación"
         )
-    # Buscar y bloquear la reparación asociada a la incidencia.
+
+    # Buscar y bloquear la reparación asociada.
     reparacion = session.exec(
         select(Reparacion)
         .where(Reparacion.incidencia_id == incidencia_id)
@@ -198,7 +327,10 @@ def actualizar_estado_incidencia(
     ).first()
 
     # Comprobar que exista una reparación en curso.
-    if reparacion is None or reparacion.estado != "en_reparacion":
+    if (
+        reparacion is None
+        or reparacion.estado != "en_reparacion"
+    ):
         raise HTTPException(
             status_code=409,
             detail="No existe una reparación activa para esta incidencia"
@@ -218,4 +350,3 @@ def actualizar_estado_incidencia(
     session.refresh(incidencia)
 
     return incidencia
-
