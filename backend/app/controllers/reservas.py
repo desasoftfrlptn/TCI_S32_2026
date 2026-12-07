@@ -6,6 +6,7 @@ from sqlmodel import Session, select
 
 from app.auth_dependencies import requiere_roles
 from app.database import get_session
+from app.models.mantenimiento import MaquinaRepuesto
 from app.models.stock import Repuesto, Reserva, MovimientoStock
 from app.models.usuario import RolUsuario, Usuario
 from app.repositories.usos import bloquear_repuesto
@@ -50,6 +51,7 @@ def crear_reserva(
             status_code=422,
             detail="El motivo no puede estar vacío",
         )
+        
 
     try:
         preventivo = bloquear_planificable(session, datos.mantenimientoPreventivoId)
@@ -61,6 +63,17 @@ def crear_reserva(
             raise HTTPException(
                 status_code=404,
                 detail="El repuesto no existe",
+            )
+         # Verificar que el repuesto pertenezca a la máquina.
+        asociacion = session.get(
+            MaquinaRepuesto,
+            (preventivo.codigo_maquina, repuesto.codigo)
+        )
+
+        if asociacion is None:
+            raise HTTPException(
+                status_code=400,
+                detail="El repuesto no está asociado a la máquina",
             )
 
         # No permitir reservas superiores al stock disponible.

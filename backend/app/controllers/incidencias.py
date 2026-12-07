@@ -9,7 +9,7 @@ from app.auth_dependencies import (
     requiere_roles,
 )
 from app.database import get_session
-from app.models.mantenimiento import Incidencia, Maquina , Reparacion
+from app.models.mantenimiento import Incidencia, Maquina , Reparacion,  MaquinaRepuesto, IncidenciaRepuesto
 from app.models.usuario import RolUsuario, Usuario
 
 
@@ -27,6 +27,7 @@ class IncidenciaCrear(BaseModel):
     codigo_maquina: str = Field(min_length=1)
     descripcion: str = Field(min_length=5)
     turno: str
+    codigos_repuestos: list[str] = Field(default_factory=list)
 
     @field_validator("codigo_maquina", "descripcion")
     @classmethod
@@ -73,9 +74,26 @@ def listar_incidencias(
             Incidencia.usuario_reportante_id == usuario.id
         )
 
-    return session.exec(consulta).all()
+    incidencias =session.exec(consulta).all()
+    
+    return [
+        datos_incidencia(session, incidencia)
+        for incidencia in incidencias
+    ]
 
 
+# Incorporar los repuestos asociados a la respuesta.
+def datos_incidencia(session: Session, incidencia: Incidencia):
+    codigos = session.exec(
+        select(IncidenciaRepuesto.codigo_repuesto).where(
+            IncidenciaRepuesto.incidencia_id == incidencia.id
+        )
+    ).all()
+
+    return {
+        **incidencia.model_dump(),
+        "codigos_repuestos": codigos,
+    }
 # --------------------------------------------------
 # REPORTAR INCIDENCIA - OPERARIO
 # --------------------------------------------------
@@ -100,6 +118,23 @@ def crear_incidencia(
             detail="La máquina indicada no existe"
         )
 
+    # Verificar que los repuestos estén asociados a la máquina.
+    codigos = list(dict.fromkeys(
+        codigo.strip() for codigo in datos.codigos_repuestos
+    ))
+
+    for codigo in codigos:
+        asociacion = session.get(
+            MaquinaRepuesto,
+            (datos.codigo_maquina, codigo)
+        )
+
+        if asociacion is None:
+            raise HTTPException(
+                status_code=400,
+                detail=f"El repuesto {codigo} no pertenece a la máquina"
+            )
+
     # Registrar automáticamente al usuario autenticado
     nueva_incidencia = Incidencia(
         codigo_maquina=datos.codigo_maquina,
@@ -109,10 +144,18 @@ def crear_incidencia(
     )
 
     session.add(nueva_incidencia)
+    session.flush()
+
+    # Registrar los repuestos afectados por la incidencia.
+    for codigo in codigos:
+        session.add(IncidenciaRepuesto(
+            incidencia_id=nueva_incidencia.id,
+            codigo_repuesto=codigo,
+        ))
     session.commit()
     session.refresh(nueva_incidencia)
 
-    return nueva_incidencia
+    return datos_incidencia(session,nueva_incidencia)
 
 
 # --------------------------------------------------
@@ -146,7 +189,7 @@ def obtener_incidencia(
             detail="No tenés permiso para consultar esta incidencia"
         )
 
-    return incidencia
+    return datos_incidencia(session, incidencia)
 
 
 # --------------------------------------------------
@@ -217,5 +260,5 @@ def actualizar_estado_incidencia(
     session.commit()
     session.refresh(incidencia)
 
-    return incidencia
+    return datos_incidencia(session, incidencia)
 

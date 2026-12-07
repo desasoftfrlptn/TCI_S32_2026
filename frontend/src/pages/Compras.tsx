@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 
 import { generarPedido, obtenerListaCompras, solicitarCompra } from '../services/comprasApi'
-import { obtenerRepuesto } from '../services/repuestosApi'
+import { obtenerRepuesto, listarRepuestos, type OpcionCatalogo  } from '../services/repuestosApi'
+import SelectorCatalogo from '../components/SelectorCatalogo'
 import type { ListaCompras, PedidoGenerado, SolicitudCompra, UrgenciaCompra } from '../types/compras'
 import type { Repuesto } from '../types/repuestos'
 
@@ -18,6 +19,8 @@ function mensaje(error: unknown) {
 
 function SolicitarCompra({ esEncargado = false, alRegistrar }: { esEncargado?: boolean; alRegistrar?: () => void } = {}) {
   const [codigo, setCodigo] = useState('')
+  const [catalogo, setCatalogo] = useState<OpcionCatalogo[]>([])
+  const [cargandoCatalogo, setCargandoCatalogo] = useState(true)
   const [cantidad, setCantidad] = useState('')
   const [motivo, setMotivo] = useState('')
   const [repuesto, setRepuesto] = useState<Repuesto | null>(null)
@@ -26,6 +29,14 @@ function SolicitarCompra({ esEncargado = false, alRegistrar }: { esEncargado?: b
   const [guardando, setGuardando] = useState(false)
   const [error, setError] = useState('')
   const envioEnCurso = useRef(false)
+
+ // Cargar todos los repuestos existentes.
+  useEffect(() => {
+    listarRepuestos()
+      .then(setCatalogo)
+      .catch((fallo: unknown) => setError(mensaje(fallo)))
+      .finally(() => setCargandoCatalogo(false))
+  }, [])
 
   async function identificarRepuesto() {
     if (consultando || envioEnCurso.current || !codigo.trim()) return
@@ -78,22 +89,20 @@ function SolicitarCompra({ esEncargado = false, alRegistrar }: { esEncargado?: b
       <form onSubmit={enviarSolicitud} className="space-y-5">
         <section className={tarjeta}>
           <h2 className="mb-4 text-lg font-bold">Identificación del repuesto</h2>
-          <label htmlFor="compra-codigo" className="mb-2 block font-semibold">Código de repuesto</label>
-          <input
-            id="compra-codigo"
-            className={campo}
-            value={codigo}
-            onChange={(evento) => {
-              setCodigo(evento.target.value)
+           <p className="mb-2 block font-semibold">Código de repuesto</p>
+
+          <SelectorCatalogo
+            opciones={catalogo}
+            seleccionados={codigo ? [codigo] : []}
+            onChange={(codigos) => {
+              setCodigo(codigos[0] ?? '')
               setRepuesto(null)
               setError('')
             }}
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="Ejemplo: REP-VALV-304"
-            disabled={consultando || guardando}
-            required
+            disabled={consultando || guardando || cargandoCatalogo}
+            placeholder="Seleccionar repuesto"
           />
+          
           <button type="button" onClick={identificarRepuesto} disabled={!codigo.trim() || consultando || guardando} className={`${boton} mt-3 w-full sm:w-auto`}>
             {consultando ? 'Consultando repuesto…' : 'Validar repuesto'}
           </button>

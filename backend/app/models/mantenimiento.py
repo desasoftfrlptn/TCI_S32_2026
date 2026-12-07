@@ -15,6 +15,18 @@ class Maquina(SQLModel, table=True):
     area: str | None = None
     estado: str | None = None
 
+# Asociación entre máquinas y repuestos compatibles
+class MaquinaRepuesto(SQLModel, table=True):
+    __tablename__ = "maquinas_repuestos"
+
+    codigo_maquina: str = Field(
+        foreign_key="maquinas.codigo",
+        primary_key=True
+    )
+    codigo_repuesto: str = Field(
+        foreign_key="repuestos.codigo",
+        primary_key=True
+    )
 
 class Incidencia(SQLModel, table=True):
     __tablename__ = "incidencias"
@@ -44,6 +56,18 @@ class Incidencia(SQLModel, table=True):
     )
     fecha_cierre: datetime | None = Field(default=None)
 
+# Asociación entre incidencias y repuestos afectados
+class IncidenciaRepuesto(SQLModel, table=True):
+    __tablename__ = "incidencias_repuestos"
+
+    incidencia_id: int = Field(
+        foreign_key="incidencias.id",
+        primary_key=True
+    )
+    codigo_repuesto: str = Field(
+        foreign_key="repuestos.codigo",
+        primary_key=True
+    )
 
 class Reparacion(SQLModel, table=True):
     __tablename__ = "reparaciones"
