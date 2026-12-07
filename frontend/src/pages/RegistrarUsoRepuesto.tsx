@@ -7,7 +7,11 @@ import {
   obtenerReparacion,
   obtenerRepuesto,
   registrarUsoRepuesto,
+  listarRepuestosMaquina,
+  type OpcionCatalogo,
 } from '../services/repuestosApi'
+
+import SelectorCatalogo from '../components/SelectorCatalogo'
 
 import type {
   Reparacion,
@@ -46,6 +50,7 @@ export default function RegistrarUsoRepuesto() {
 
   const [codigoRepuesto, setCodigoRepuesto] = useState('')
   const [repuesto, setRepuesto] = useState<Repuesto | null>(null)
+  const [repuestosCompatibles, setRepuestosCompatibles] = useState<OpcionCatalogo[]>([])
 
   const [cantidad, setCantidad] = useState('')
 
@@ -99,6 +104,7 @@ export default function RegistrarUsoRepuesto() {
     setReparacionId(valor)
     setReparacion(null)
     setRepuesto(null)
+    setRepuestosCompatibles([])
     setCodigoRepuesto('')
     setCantidad('')
     setResultado(null)
@@ -108,9 +114,10 @@ export default function RegistrarUsoRepuesto() {
 
     try {
       setCargando(true)
-
       const datos = await obtenerReparacion(Number(valor))
+      const compatibles = await listarRepuestosMaquina(datos.codigoMaquina)
       setReparacion(datos)
+      setRepuestosCompatibles(compatibles)
     } catch (errorDesconocido) {
       setError(mensajeDeError(errorDesconocido))
     } finally {
@@ -126,6 +133,11 @@ export default function RegistrarUsoRepuesto() {
       return
     }
 
+    if (!repuestosCompatibles.some((item) => item.codigo === codigo)) {
+      setRepuesto(null)
+      setError('El repuesto no pertenece a la máquina seleccionada.')
+      return
+    }
     const consultaActual = ++consultaRepuestoId.current
 
     try {
@@ -318,28 +330,34 @@ export default function RegistrarUsoRepuesto() {
               Código QR, código de barras o código manual
             </label>
 
-            <input
-              id="repuesto"
-              type="text"
-              value={codigoRepuesto}
-              onChange={(evento) => {
+            <SelectorCatalogo
+              opciones={repuestosCompatibles}
+              seleccionados={codigoRepuesto ? [codigoRepuesto] : []}
+              onChange={(codigos) => {
                 consultaRepuestoId.current += 1
                 setConsultandoRepuesto(false)
-                setCodigoRepuesto(evento.target.value)
+                setCodigoRepuesto(codigos[0] ?? '')
                 setRepuesto(null)
                 setResultado(null)
+                setCantidad('')
                 setError('')
               }}
-              disabled={!reparacion || guardando}
-              placeholder="Ejemplo: REP-VALV-304"
-              className="w-full rounded-lg border border-slate-300 bg-slate-50 p-3"
+              disabled={!reparacion || guardando || cargando}
+              placeholder="Seleccionar repuesto"
             />
+
+            {reparacion && repuestosCompatibles.length === 0 && (
+              <p className="mt-2 text-sm text-slate-500">
+                Esta máquina no tiene repuestos asociados.
+              </p>
+            )}
 
             <button
               type="button"
               onClick={consultarRepuesto}
               disabled={
                 !reparacion ||
+                !codigoRepuesto ||
                 consultandoRepuesto ||
                 guardando
               }

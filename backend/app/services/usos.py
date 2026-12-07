@@ -3,6 +3,7 @@ import logging
 
 from sqlmodel import Session
 
+from app.models.mantenimiento import Incidencia, MaquinaRepuesto
 from app.services.alertas_stock import generar_alerta_umbral
 from app.repositories.usos import (
     bloquear_reparacion,
@@ -52,6 +53,25 @@ def registrar_uso(
         if repuesto is None:
             raise NoEncontrado("El repuesto no existe")
 
+        # Verificar que el repuesto pertenezca a la máquina.
+        incidencia = session.get(
+            Incidencia,
+            datos_reparacion.incidencia_id
+        )
+
+        if incidencia is None:
+            raise NoEncontrado("La incidencia no existe")
+
+        asociacion = session.get(
+            MaquinaRepuesto,
+            (incidencia.codigo_maquina, codigo)
+        )
+
+        if asociacion is None:
+            raise DatosInvalidos(
+                "El repuesto no está asociado a la máquina"
+            )
+        
         # RN-01 y RN-05: proteger las unidades reservadas.
         if cantidad > repuesto.stock_disponible:
             raise ConflictoUso("Stock disponible insuficiente")

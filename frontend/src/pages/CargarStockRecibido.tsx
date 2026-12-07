@@ -1,3 +1,4 @@
+
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import {
@@ -6,6 +7,7 @@ import {
   registrarRecepcion,
 } from '../services/pedidosApi'
 import type { PedidoCompra } from '../types/pedidos'
+import SelectorCatalogo from '../components/SelectorCatalogo'
 
 function mensajeDeError(error: unknown): string {
   if (error instanceof HttpError) {
@@ -260,35 +262,25 @@ setExito(
               <h2 className="mb-5 text-lg font-bold text-on-surface">
                 IDENTIFICACIÓN DEL REPUESTO
               </h2>
-              <label
-                className="mb-2 block text-base font-semibold"
-                htmlFor="repuesto"
-              >
+              <p className="mb-2 block text-base font-semibold">
                 Repuesto
-              </label>
+              </p>
 
-              <select
-                id="repuesto"
-                className="min-h-12 w-full rounded-lg border border-outline bg-white px-4 py-3 text-base focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                value={codigoRepuesto}
-                onChange={(evento) =>
-                  setCodigoRepuesto(evento.target.value)
-                }
-                disabled={!pedido || cargando}
-              >
-                <option value="">
-                  Seleccionar un repuesto
-                </option>
-
-                {pedido?.items.map((item) => (
-                  <option
-                    key={item.codigoRepuesto}
-                    value={item.codigoRepuesto}
-                  >
-                    {item.codigoRepuesto} - {item.nombre}
-                  </option>
-                ))}
-              </select>
+              <SelectorCatalogo
+                opciones={pedido?.items.map((item) => ({
+                  codigo: item.codigoRepuesto,
+                  nombre: item.nombre,
+                })) ?? []}
+                seleccionados={codigoRepuesto ? [codigoRepuesto] : []}
+                onChange={(codigos) => {
+                  setCodigoRepuesto(codigos[0] ?? '')
+                  setErrorRepuesto('')
+                  setErrorCantidad('')
+                  setCantidadRecibida('')
+                }}
+                disabled={!pedido || cargando || guardando}
+                placeholder="Seleccionar un repuesto"
+              />
 
               {errorRepuesto && (
                 <p role="alert" className="mt-2 text-sm font-semibold text-red-700">
@@ -299,9 +291,9 @@ setExito(
               {repuestoSeleccionado && (
                 <div className="mt-5 rounded-xl bg-surface-container-low p-4 sm:p-5">
                   <p className="text-sm font-bold text-primary">REPUESTO SELECCIONADO</p>
-                  <p className="mt-2 break-words text-xl font-bold">{repuestoSeleccionado.nombre}</p>
-                  <p className="mt-1 break-all font-mono text-base text-on-surface-variant">
-                    {repuestoSeleccionado.codigoRepuesto}
+                  <p className="mt-2 break-words text-xl font-bold">{repuestoSeleccionado.codigoRepuesto}</p>
+                  <p className="mt-1 break-words text-base text-on-surface-variant">
+                    {repuestoSeleccionado.nombre}
                   </p>
                   <div className="mt-4 grid gap-3 sm:grid-cols-3">
                     <div className="rounded-xl border border-[#D5E2EF] bg-white p-4">

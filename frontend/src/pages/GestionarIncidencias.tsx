@@ -1,3 +1,4 @@
+
 import { useEffect, useState } from 'react'
 import type { Incidencia } from '../types/incidencias'
 import {
@@ -5,9 +6,13 @@ import {
   iniciarReparacion,
   actualizarEstadoIncidencia
 } from '../services/incidenciasApi'
+import { listarRepuestos, type OpcionCatalogo } from '../services/repuestosApi'
+
+type IncidenciaConRepuestos = Incidencia & { codigos_repuestos?: string[] }
 
 export default function GestionarIncidencias() {
-  const [incidencias, setIncidencias] = useState<Incidencia[]>([])
+  const [incidencias, setIncidencias] = useState<IncidenciaConRepuestos[]>([])
+  const [repuestos, setRepuestos] = useState<OpcionCatalogo[]>([])
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState('')
   const [mensaje, setMensaje] = useState('')
@@ -20,6 +25,15 @@ export default function GestionarIncidencias() {
       .then(setIncidencias)
       .catch((error) => setError(error.message))
       .finally(() => setCargando(false))
+  }, [])
+
+  // Consultar los nombres de los repuestos del catálogo.
+  useEffect(() => {
+    let vigente = true
+    listarRepuestos()
+      .then((datos) => { if (vigente) setRepuestos(datos) })
+      .catch(() => { if (vigente) setRepuestos([]) })
+    return () => { vigente = false }
   }, [])
 
   // Iniciar la reparación de una incidencia.
@@ -92,7 +106,11 @@ export default function GestionarIncidencias() {
       incidencia.codigo_maquina,
       incidencia.descripcion,
       incidencia.turno,
-      incidencia.estado.replaceAll('_', ' ')
+      incidencia.estado.replaceAll('_', ' '),
+      ...(incidencia.codigos_repuestos ?? []).flatMap((codigo) => [
+        codigo,
+        repuestos.find((repuesto) => repuesto.codigo === codigo)?.nombre ?? ''
+      ])
     ].some((dato) => normalizarTexto(dato).includes(texto))
   })
 
@@ -135,7 +153,7 @@ export default function GestionarIncidencias() {
               type="search"
               value={busqueda}
               onChange={(evento) => setBusqueda(evento.target.value)}
-              placeholder="Buscar por código, máquina, descripción, turno o estado..."
+              placeholder="Buscar por código, máquina, repuesto, descripción, turno o estado..."
               className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-slate-50 p-3 focus-visible:outline-2 focus-visible:outline-primary"
             />
 
@@ -254,6 +272,24 @@ export default function GestionarIncidencias() {
                     {incidencia.descripcion}
                   </p>
 
+                </div>
+
+                <div>
+                  <p className="font-semibold">Repuestos afectados</p>
+                  {incidencia.codigos_repuestos?.length ? (
+                    <ul className="mt-2 space-y-2">
+                      {incidencia.codigos_repuestos.map((codigo) => (
+                        <li key={codigo} className="rounded-lg bg-slate-50 p-3">
+                          <p className="break-words font-bold">{codigo}</p>
+                          <p className="break-words text-sm text-slate-600">
+                            {repuestos.find((repuesto) => repuesto.codigo === codigo)?.nombre ?? 'Nombre no disponible'}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="mt-1 text-sm text-slate-500">Sin repuestos afectados registrados.</p>
+                  )}
                 </div>
 
                 <p>

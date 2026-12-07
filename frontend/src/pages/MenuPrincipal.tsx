@@ -47,6 +47,12 @@ const opcionesNuevas = [
     roles: ['mantenimiento', 'encargado'],
   },
   {
+    titulo: 'Gestión de máquinas',
+    descripcion: 'Registrar máquinas y administrar sus repuestos asociados',
+    ruta: '/gestionar-maquinas',
+    roles: ['encargado'],
+  },
+  {
     titulo: 'Estadísticas',
     descripcion: 'Consultar indicadores de mantenimiento e inventario',
     ruta: '/gerencia',

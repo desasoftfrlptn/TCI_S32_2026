@@ -2,9 +2,11 @@
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-from sqlmodel import Session
+from sqlmodel import Session, select
 
+from app.auth_dependencies import obtener_usuario_actual, requiere_roles
 from app.database import get_session
+from app.models.stock import Repuesto
 from app.repositories.usos import buscar_repuesto
 from io import BytesIO
 from urllib.parse import quote
@@ -13,7 +15,7 @@ import qrcode
 from fastapi import HTTPException, Query
 from fastapi.responses import StreamingResponse
 
-router = APIRouter(tags=["Repuestos"])
+router = APIRouter(tags=["Repuestos"],dependencies=[Depends(obtener_usuario_actual)])
 
 
 class UbicacionResponse(BaseModel):
@@ -31,6 +33,15 @@ class RepuestoResponse(BaseModel):
     umbralMinimo: int
     ubicacion: UbicacionResponse | None = None
 
+
+# Listar todos los repuestos existentes
+@router.get("/repuestos", response_model=list[Repuesto])
+def listar_repuestos(
+    session: Session = Depends(get_session),
+):
+    return session.exec(
+        select(Repuesto).order_by(Repuesto.codigo)
+    ).all()
 
 @router.get("/repuestos/{codigo}", response_model=RepuestoResponse)
 def obtener_repuesto(
