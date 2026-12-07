@@ -42,6 +42,15 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=3).close()"
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   frontend:
     build:
@@ -54,7 +63,8 @@ services:
       VITE_PRISM_STATUS: ""
       VITE_HCAPTCHA_SITEKEY: ${VITE_HCAPTCHA_SITEKEY}
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
 
 volumes:
   pharmaplant_postgres_data:

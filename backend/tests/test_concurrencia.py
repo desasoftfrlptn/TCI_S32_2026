@@ -4,6 +4,7 @@ from datetime import date
 
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
+from uuid import uuid4
 
 from sqlalchemy import delete, text
 from sqlalchemy.engine import make_url
@@ -227,6 +228,7 @@ def test_consumos_simultaneos(motor_concurrencia):
 
 # Comprueba que un consumo y una reserva simultáneos respeten el stock disponible.
 def test_consumo_y_reserva_simultaneos(motor_concurrencia):
+    email_usuario = f"concurrencia-{uuid4().hex}@example.test"
 
     try:
         # Preparar los datos iniciales.
@@ -270,10 +272,12 @@ def test_consumo_y_reserva_simultaneos(motor_concurrencia):
 
                 usuario = Usuario(
                     nombre="Usuario de concurrencia",
-                    email="concurrencia@prueba.com",
+                    email=email_usuario,
                     password_hash="prueba",
                     rol=RolUsuario.MANTENIMIENTO,
                 )
+                session.add(usuario)
+                session.flush()
 
                 datos = CrearReservaRequest(
                     mantenimientoPreventivoId=preventivo_id,
@@ -362,3 +366,5 @@ def test_consumo_y_reserva_simultaneos(motor_concurrencia):
         # Limpiar los datos aunque falle la prueba.
         with Session(motor_concurrencia) as session:
             limpiar_datos_concurrencia(session)
+            session.execute(delete(Usuario).where(Usuario.email == email_usuario))
+            session.commit()

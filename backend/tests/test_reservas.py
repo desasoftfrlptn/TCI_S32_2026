@@ -12,6 +12,20 @@ from app.controllers.reservas import (
     liberar_reserva,
 )
 
+
+@pytest.fixture
+def usuario_reserva(session):
+    usuario = Usuario(
+        nombre="Mantenimiento de prueba",
+        email="reserva@example.test",
+        password_hash="hash_de_prueba",
+        rol=RolUsuario.MANTENIMIENTO,
+    )
+    session.add(usuario)
+    session.flush()
+    return usuario
+
+
 #RN05 Reserva. Un repuesto reservado no se usa en otra incidencia. La liberación exige 
 # autorización de un usuario con rol Encargado y aviso inmediato del cambio y su impacto 
 # sobre lo planificado.
@@ -57,7 +71,7 @@ def test_rn05_stock_totalmente_reservado(session, datos_prueba):
     assert session.exec(select(MovimientoStock)).all() == []
 
 # Comprueba que se pueda reservar un repuesto sin disminuir el stock físico.
-def test_rn05_crear_reserva_valida(session, datos_prueba, preventivo_prueba):
+def test_rn05_crear_reserva_valida(session, datos_prueba, preventivo_prueba, usuario_reserva):
     datos_prueba(session, fisico=10)
 
     datos = CrearReservaRequest(
@@ -67,7 +81,7 @@ def test_rn05_crear_reserva_valida(session, datos_prueba, preventivo_prueba):
         motivo="Mantenimiento preventivo",
     )
 
-    resultado = crear_reserva(datos, session=session)
+    resultado = crear_reserva(datos, session=session, usuario=usuario_reserva)
 
     assert resultado["estado"] == "activa"
     assert resultado["cantidad"] == 3
@@ -83,7 +97,7 @@ def test_rn05_crear_reserva_valida(session, datos_prueba, preventivo_prueba):
     assert reserva.motivo == "Mantenimiento preventivo"
 
 # Comprueba que al crear una reserva se registre su movimiento de stock.
-def test_rn05_movimiento_creacion_reserva(session, datos_prueba, preventivo_prueba):
+def test_rn05_movimiento_creacion_reserva(session, datos_prueba, preventivo_prueba, usuario_reserva):
     datos_prueba(session, fisico=10)
 
     datos = CrearReservaRequest(
@@ -93,7 +107,7 @@ def test_rn05_movimiento_creacion_reserva(session, datos_prueba, preventivo_prue
         motivo="Mantenimiento preventivo",
     )
 
-    resultado = crear_reserva(datos, session=session)
+    resultado = crear_reserva(datos, session=session, usuario=usuario_reserva)
 
     movimiento = session.exec(select(MovimientoStock)).one()
 
@@ -101,9 +115,10 @@ def test_rn05_movimiento_creacion_reserva(session, datos_prueba, preventivo_prue
     assert movimiento.tipo == "reserva"
     assert movimiento.cantidad == 3
     assert movimiento.referencia == f"reserva:{resultado['id']}"
+    assert movimiento.usuario_id == usuario_reserva.id
 
 # Comprueba que se puedan reservar todas las unidades disponibles de un repuesto.
-def test_rn05_reservar_stock_disponible_exacto(session, datos_prueba, preventivo_prueba):
+def test_rn05_reservar_stock_disponible_exacto(session, datos_prueba, preventivo_prueba, usuario_reserva):
     datos_prueba(session, fisico=10)
 
     datos = CrearReservaRequest(
@@ -113,7 +128,7 @@ def test_rn05_reservar_stock_disponible_exacto(session, datos_prueba, preventivo
         motivo="Mantenimiento preventivo",
     )
 
-    resultado = crear_reserva(datos, session=session)
+    resultado = crear_reserva(datos, session=session, usuario=usuario_reserva)
 
     assert resultado["stockFisico"] == 10
     assert resultado["stockReservado"] == 10
@@ -126,7 +141,7 @@ def test_rn05_reservar_stock_disponible_exacto(session, datos_prueba, preventivo
     assert reserva.estado == "activa"
 
 # Comprueba que no se puedan reservar más unidades que las disponibles.
-def test_rn05_reserva_stock_insuficiente(session, datos_prueba, preventivo_prueba):
+def test_rn05_reserva_stock_insuficiente(session, datos_prueba, preventivo_prueba, usuario_reserva):
     datos_prueba(session, fisico=10, reservado=6)
 
     datos = CrearReservaRequest(
@@ -137,7 +152,7 @@ def test_rn05_reserva_stock_insuficiente(session, datos_prueba, preventivo_prueb
     )
 
     with pytest.raises(HTTPException) as error:
-        crear_reserva(datos, session=session)
+        crear_reserva(datos, session=session, usuario=usuario_reserva)
 
     assert error.value.status_code == 409
 
@@ -150,7 +165,7 @@ def test_rn05_reserva_stock_insuficiente(session, datos_prueba, preventivo_prueb
     assert session.exec(select(MovimientoStock)).all() == []
 
 # Comprueba que no se pueda crear una reserva de un repuesto inexistente.
-def test_rn05_reservar_repuesto_inexistente(session, datos_prueba, preventivo_prueba):
+def test_rn05_reservar_repuesto_inexistente(session, datos_prueba, preventivo_prueba, usuario_reserva):
     datos_prueba(session)
 
     datos = CrearReservaRequest(
@@ -161,14 +176,14 @@ def test_rn05_reservar_repuesto_inexistente(session, datos_prueba, preventivo_pr
     )
 
     with pytest.raises(HTTPException) as error:
-        crear_reserva(datos, session=session)
+        crear_reserva(datos, session=session, usuario=usuario_reserva)
 
     assert error.value.status_code == 404
     assert session.exec(select(Reserva)).all() == []
     assert session.exec(select(MovimientoStock)).all() == []
 
 # Comprueba que sea obligatorio indicar el motivo de una reserva.
-def test_rn05_reserva_sin_motivo(session, datos_prueba, preventivo_prueba):
+def test_rn05_reserva_sin_motivo(session, datos_prueba, preventivo_prueba, usuario_reserva):
     datos_prueba(session, fisico=10)
 
     datos = CrearReservaRequest(
@@ -179,7 +194,7 @@ def test_rn05_reserva_sin_motivo(session, datos_prueba, preventivo_prueba):
     )
 
     with pytest.raises(HTTPException) as error:
-        crear_reserva(datos, session=session)
+        crear_reserva(datos, session=session, usuario=usuario_reserva)
 
     assert error.value.status_code == 422
 
@@ -308,6 +323,7 @@ def test_rn05_movimiento_liberacion_reserva(session, datos_prueba, preventivo_pr
     assert movimiento.codigo_repuesto == "REP-1"
     assert movimiento.cantidad == 3
     assert movimiento.referencia == f"reserva:{reserva['id']}"
+    assert movimiento.usuario_id == encargado.id
     assert len(session.exec(select(MovimientoStock)).all()) == 2
 
 # Comprueba que no se pueda liberar una reserva que ya fue liberada.

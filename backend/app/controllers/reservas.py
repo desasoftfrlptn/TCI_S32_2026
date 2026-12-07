@@ -106,6 +106,7 @@ def crear_reserva(
                 tipo="reserva",
                 cantidad=datos.cantidad,
                 referencia=f"reserva:{reserva.id}",
+                usuario_id=usuario.id,
             )
         )
 
@@ -224,6 +225,7 @@ def liberar_reserva(
                 tipo="liberacion_reserva",
                 cantidad=reserva.cantidad,
                 referencia=f"reserva:{reserva.id}",
+                usuario_id=usuario.id,
             )
         )
 
