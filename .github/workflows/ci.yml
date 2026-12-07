@@ -1,0 +1,110 @@
+name: Integracion continua
+
+# Ejecutar las verificaciones al crear un PR o actualizar main
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Permitir únicamente la lectura del repositorio
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Pruebas del backend
+    runs-on: ubuntu-latest
+
+    # Crear una base de datos exclusiva para las pruebas
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: pharmaplant_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d pharmaplant_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql+psycopg2://postgres:postgres@localhost:5432/pharmaplant_test
+      JWT_SECRET_KEY: pharmaplant-clave-exclusiva-para-tests-ci
+      JWT_ALGORITHM: HS256
+      JWT_EXPIRE_MINUTES: "60"
+      HCAPTCHA_SECRET: "0x0000000000000000000000000000000000000000"
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      # Descargar el código del repositorio
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      # Configurar Python
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Instalar el administrador de dependencias
+      - name: Instalar uv
+        uses: astral-sh/setup-uv@v6
+
+      # Instalar las dependencias del backend
+      - name: Instalar dependencias
+        run: uv sync --frozen
+
+      # Crear las tablas de la base de datos de pruebas
+      - name: Ejecutar migraciones
+        run: uv run alembic upgrade head
+
+      # Ejecutar las pruebas del backend
+      - name: Ejecutar tests
+        run: uv run python -m pytest -v
+
+  frontend:
+    name: Verificaciones del frontend
+    runs-on: ubuntu-latest
+
+    env:
+      VITE_API_URL: http://127.0.0.1:8000
+      VITE_HCAPTCHA_SITEKEY: "10000000-ffff-ffff-ffff-000000000001"
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      # Descargar el código del repositorio
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      # Configurar Node.js
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # Habilitar el administrador de paquetes
+      - name: Habilitar Corepack
+        run: corepack enable
+
+      # Instalar las dependencias del frontend
+      - name: Instalar dependencias
+        run: corepack pnpm install --frozen-lockfile
+
+      # Verificar la calidad del código
+      - name: Ejecutar lint
+        run: corepack pnpm lint
+
+      # Verificar que el frontend compile correctamente
+      - name: Compilar frontend
+        run: corepack pnpm build
