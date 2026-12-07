@@ -47,10 +47,10 @@ const opcionesNuevas = [
     roles: ['mantenimiento', 'encargado'],
   },
   {
-    titulo: 'Gestión de máquinas',
-    descripcion: 'Registrar máquinas y administrar sus repuestos asociados',
-    ruta: '/gestionar-maquinas',
-    roles: ['encargado'],
+    titulo: 'Maquinaria',
+    descripcion: 'Consultar máquinas, códigos QR y repuestos compatibles',
+    ruta: '/maquinaria',
+    roles: ['mantenimiento', 'encargado'],
   },
   {
     titulo: 'Estadísticas',

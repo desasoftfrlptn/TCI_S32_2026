@@ -7,7 +7,7 @@ from sqlalchemy.engine import make_url
 from sqlmodel import Session, create_engine
 
 import app.models
-from app.models.mantenimiento import Incidencia, Maquina, MantenimientoPreventivo, Reparacion
+from app.models.mantenimiento import Incidencia, Maquina, MaquinaRepuesto, MantenimientoPreventivo, Reparacion
 from app.models.stock import Repuesto
 
 # Configura la base de datos de pruebas y revierte los cambios al finalizar.
@@ -69,6 +69,11 @@ def preparar_datos(
         )
     )
     session.commit()
+
+    session.add(MaquinaRepuesto(codigo_maquina="MAQ-1", codigo_repuesto="REP-1"))
+    # Los tests con preventivo usan un segundo ejemplar compatible con el repuesto.
+    if session.get(Maquina, "MAQ-PLAN-PRUEBA") is not None:
+        session.add(MaquinaRepuesto(codigo_maquina="MAQ-PLAN-PRUEBA", codigo_repuesto="REP-1"))
 
     incidencia = Incidencia(
         codigo="INC-1",

@@ -10,7 +10,7 @@ from sqlalchemy.engine import make_url
 from sqlmodel import Session, create_engine, select
 from fastapi import HTTPException
 
-from app.models.mantenimiento import Incidencia, Maquina, MantenimientoPreventivo, Reparacion, UsoRepuesto
+from app.models.mantenimiento import Incidencia, Maquina, MaquinaRepuesto, MantenimientoPreventivo, Reparacion, UsoRepuesto
 from app.models.stock import Repuesto, MovimientoStock, Reserva
 from app.models.usuario import Usuario, RolUsuario
 from app.services.usos import ConflictoUso, registrar_uso
@@ -72,6 +72,8 @@ def preparar_datos_concurrencia(session):
 
     session.commit()
 
+    session.add(MaquinaRepuesto(codigo_maquina="MAQ-CONC-1", codigo_repuesto="REP-CONC-1"))
+
     incidencia = Incidencia(
         codigo="INC-CONC-1",
         codigo_maquina="MAQ-CONC-1",
@@ -131,6 +133,7 @@ def limpiar_datos_concurrencia(session):
         )
     )
 
+    session.execute(delete(MaquinaRepuesto).where(MaquinaRepuesto.codigo_maquina == "MAQ-CONC-1"))
     session.execute(
         delete(Repuesto).where(
             Repuesto.codigo == "REP-CONC-1"

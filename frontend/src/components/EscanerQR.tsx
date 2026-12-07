@@ -12,8 +12,7 @@ function extraerCodigoMaquina(contenido: string): string | null {
 
   if (!valor) return null
 
-  // Acepta códigos directos: MAQ-001
-  if (/^MAQ-[A-Za-z0-9_-]+$/i.test(valor)) {
+  if (/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(valor)) {
     return valor
   }
 
@@ -23,11 +22,11 @@ function extraerCodigoMaquina(contenido: string): string | null {
     const partes = url.pathname.split('/').filter(Boolean)
 
     if (
-      partes.length === 2 &&
-      partes[0] === 'maquinas' &&
-      /^MAQ-[A-Za-z0-9_-]+$/i.test(partes[1])
+      ['http:', 'https:'].includes(url.protocol) &&
+      partes.at(-2) === 'maquinas'
     ) {
-      return partes[1]
+      const codigo = decodeURIComponent(partes.at(-1) ?? '')
+      return codigo && !codigo.includes('/') ? codigo : null
     }
   } catch {
     return null

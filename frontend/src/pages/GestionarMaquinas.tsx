@@ -1,5 +1,6 @@
 
 import { useEffect, useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import SelectorCatalogo from '../components/SelectorCatalogo'
 import {
   avisoError,
@@ -23,6 +24,7 @@ const maquinaVacia = {
   codigo: '',
   nombre: '',
   tag: '',
+  tipo: '',
   linea: '',
   area: '',
   estado: '',
@@ -42,6 +44,7 @@ export default function GestionarMaquinas() {
   const [maquina, setMaquina] = useState(maquinaVacia)
   const [codigoMaquina, setCodigoMaquina] = useState('')
   const [existentes, setExistentes] = useState<string[]>([])
+  const [asociados, setAsociados] = useState<RepuestoCatalogo[]>([])
   const [nuevos, setNuevos] = useState<RepuestoNuevo[]>([])
   const [nuevoRepuesto, setNuevoRepuesto] = useState(repuestoVacio)
   const [cargando, setCargando] = useState(true)
@@ -49,6 +52,7 @@ export default function GestionarMaquinas() {
   const [guardando, setGuardando] = useState(false)
   const [error, setError] = useState('')
   const [exito, setExito] = useState('')
+  const [fichaGuardada, setFichaGuardada] = useState('')
 
   // Consultar las máquinas y los repuestos existentes.
   useEffect(() => {
@@ -82,6 +86,7 @@ export default function GestionarMaquinas() {
     setMaquina(maquinaVacia)
     setCodigoMaquina('')
     setExistentes([])
+    setAsociados([])
     setNuevos([])
     setNuevoRepuesto(repuestoVacio)
   }
@@ -92,16 +97,19 @@ export default function GestionarMaquinas() {
     limpiarFormulario()
     setError('')
     setExito('')
+    setFichaGuardada('')
   }
 
   // Consultar los repuestos asociados a la máquina seleccionada.
   async function seleccionarMaquina(codigo: string) {
     setCodigoMaquina('')
     setExistentes([])
+    setAsociados([])
     setNuevos([])
     setNuevoRepuesto(repuestoVacio)
     setError('')
     setExito('')
+    setFichaGuardada('')
 
     if (!codigo) return
 
@@ -110,7 +118,7 @@ export default function GestionarMaquinas() {
 
       const asociados = await listarRepuestosMaquina(codigo)
 
-      setExistentes(asociados.map((repuesto) => repuesto.codigo))
+      setAsociados(asociados)
       setCodigoMaquina(codigo)
     } catch (error) {
       setError(
@@ -138,9 +146,10 @@ export default function GestionarMaquinas() {
 
     if (
       !Number.isInteger(nuevoRepuesto.umbral_minimo) ||
-      nuevoRepuesto.umbral_minimo < 0
+      nuevoRepuesto.umbral_minimo < 0 ||
+      nuevoRepuesto.umbral_minimo > 2147483647
     ) {
-      setError('El stock mínimo debe ser un número entero mayor o igual a cero.')
+      setError('El stock mínimo debe ser un número entero entre 0 y 2147483647.')
       return
     }
 
@@ -182,19 +191,26 @@ export default function GestionarMaquinas() {
 
     setError('')
     setExito('')
+    setFichaGuardada('')
 
     if (
       modo === 'registrar' &&
       (!maquina.codigo.trim() ||
         !maquina.nombre.trim() ||
-        !maquina.tag.trim())
+        !maquina.tag.trim() ||
+        !maquina.tipo.trim())
     ) {
-      setError('Completá el código, el nombre y el TAG de la máquina.')
+      setError('Completá el código, el nombre, el tipo y el TAG del ejemplar.')
       return
     }
 
     if (modo === 'asociar' && !codigoMaquina) {
       setError('Seleccioná una máquina.')
+      return
+    }
+
+    if (modo === 'registrar' && !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(maquina.codigo.trim())) {
+      setError('El código debe comenzar con una letra o un número y solo puede incluir letras, números, guiones y guiones bajos.')
       return
     }
 
@@ -213,10 +229,11 @@ export default function GestionarMaquinas() {
       }
 
       if (modo === 'registrar') {
-        await registrarMaquina({
+        const creada = await registrarMaquina({
           codigo: maquina.codigo.trim(),
           nombre: maquina.nombre.trim(),
           tag: maquina.tag.trim(),
+          tipo: maquina.tipo.trim(),
           linea: maquina.linea.trim() || null,
           area: maquina.area.trim() || null,
           estado: maquina.estado.trim() || null,
@@ -224,10 +241,12 @@ export default function GestionarMaquinas() {
         })
 
         setExito('Máquina registrada correctamente.')
+        setFichaGuardada(creada.codigo)
       } else {
         await actualizarAsociaciones(codigoMaquina, asociaciones)
 
         setExito('Asociaciones actualizadas correctamente.')
+        setFichaGuardada(codigoMaquina)
       }
 
       limpiarFormulario()
@@ -268,18 +287,15 @@ export default function GestionarMaquinas() {
     <main className="min-h-screen bg-surface px-3 py-6 text-on-surface sm:px-6 sm:py-8">
       <div className="mx-auto max-w-5xl space-y-5">
 
-        <header className="rounded-xl border border-[#D5E2EF] border-l-4 border-l-primary bg-white p-5 shadow-sm sm:p-6">
-          <p className="text-sm font-bold uppercase tracking-wide text-primary">
-            Encargado · Gestión de máquinas
-          </p>
-
-          <h1 className="mt-2 text-2xl font-bold sm:text-3xl">
+        <header className={tarjeta}>
+          <h1 className="text-2xl font-bold sm:text-3xl">
             Gestionar máquinas
           </h1>
 
           <p className="mt-2 text-on-surface-variant">
             Registrá máquinas y administrá sus repuestos compatibles.
           </p>
+          <Link to="/maquinaria" className="mt-3 inline-block font-semibold text-primary underline">Ver catálogo de maquinaria</Link>
         </header>
 
         {error && (
@@ -289,9 +305,14 @@ export default function GestionarMaquinas() {
         )}
 
         {exito && (
-          <p role="status" className="rounded-lg border border-green-300 bg-green-50 p-4 font-semibold text-green-900">
-            {exito}
-          </p>
+          <div className="rounded-lg border border-green-300 bg-green-50 p-4 text-green-900">
+            <p role="status" className="font-semibold">{exito}</p>
+            {fichaGuardada && (
+              <Link className="mt-2 inline-block underline" to={`/maquinas/${encodeURIComponent(fichaGuardada)}`}>
+                Ver ficha y QR de {fichaGuardada}
+              </Link>
+            )}
+          </div>
         )}
 
         {cargando && (
@@ -339,6 +360,7 @@ export default function GestionarMaquinas() {
                     id="maquina-codigo"
                     className={campo}
                     required
+                    maxLength={80}
                     disabled={bloqueado}
                     value={maquina.codigo}
                     onChange={(evento) =>
@@ -350,7 +372,7 @@ export default function GestionarMaquinas() {
 
                 <div>
                   <label htmlFor="maquina-tag" className="mb-2 block font-semibold">
-                    TAG
+                    TAG del ejemplar
                   </label>
                   <input
                     id="maquina-tag"
@@ -430,6 +452,18 @@ export default function GestionarMaquinas() {
                   />
                 </div>
               </div>
+              <div>
+                <label htmlFor="maquina-tipo" className="mb-2 block font-semibold">Tipo</label>
+                <input
+                  id="maquina-tipo"
+                  className={campo}
+                  required
+                  disabled={bloqueado}
+                  value={maquina.tipo}
+                  onChange={(evento) => setMaquina({ ...maquina, tipo: evento.target.value })}
+                  placeholder="Ejemplo: Envasadora"
+                />
+              </div>
             </section>
           ) : (
             <section className={`${tarjeta} space-y-4`}>
@@ -480,7 +514,7 @@ export default function GestionarMaquinas() {
             </p>
 
             <SelectorCatalogo
-              opciones={repuestos}
+              opciones={repuestos.filter((repuesto) => !asociados.some((asociado) => asociado.codigo === repuesto.codigo))}
               seleccionados={existentes}
               onChange={setExistentes}
               multiple
@@ -492,10 +526,13 @@ export default function GestionarMaquinas() {
               {existentes.length} repuestos existentes seleccionados.
             </p>
 
-            {modo === 'asociar' && (
-              <p className="text-sm text-on-surface-variant">
-                Quitar una asociación no elimina el repuesto del inventario.
-              </p>
+            {asociados.length > 0 && (
+              <div>
+                <h3 className="font-semibold">Repuestos ya asociados</h3>
+                <ul className="mt-2 list-inside list-disc text-sm text-on-surface-variant">
+                  {asociados.map((repuesto) => <li key={repuesto.codigo}>{repuesto.codigo} · {repuesto.nombre}</li>)}
+                </ul>
+              </div>
             )}
           </section>
 
@@ -576,6 +613,7 @@ export default function GestionarMaquinas() {
                   id="repuesto-umbral"
                   type="number"
                   min="0"
+                  max="2147483647"
                   step="1"
                   className={campo}
                   disabled={bloqueado || !puedeAsociar}

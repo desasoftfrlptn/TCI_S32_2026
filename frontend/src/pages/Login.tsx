@@ -13,9 +13,10 @@ import {
 
 interface LoginProps {
   onLogin: (usuario: Usuario) => void
+  destino?: string
 }
 
-export default function Login({ onLogin }: LoginProps) {
+export default function Login({ onLogin, destino }: LoginProps) {
   const navigate = useNavigate()
 
   const [legajo, setLegajo] = useState('')
@@ -42,7 +43,7 @@ export default function Login({ onLogin }: LoginProps) {
 
       onLogin(usuario)
 
-      navigate(obtenerRutaPorRol(usuario.rol), {
+      navigate(destino ?? obtenerRutaPorRol(usuario.rol), {
         replace: true,
       })
     } catch (err) {

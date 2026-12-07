@@ -5,6 +5,7 @@ import {
   Navigate,
   Route,
   Routes,
+  useLocation,
   useNavigate,
 } from 'react-router-dom'
 
@@ -20,6 +21,7 @@ import Compras from './pages/Compras'
 import Reservas from './pages/Reservas'
 import MantenimientosPreventivos from './pages/MantenimientosPreventivos'
 import GestionarMaquinas from './pages/GestionarMaquinas'
+import Maquinaria, { FichaMaquina } from './pages/Maquinaria'
 import Gerencia from './pages/Gerencia'
 import NavegacionPantallas from './components/NavegacionPantallas'
 
@@ -136,6 +138,9 @@ function AppRoutes() {
   const [cargando, setCargando] = useState(true)
 
   const navigate = useNavigate()
+  const ubicacion = useLocation()
+  const destinoQr = typeof ubicacion.state?.fichaMaquina === 'string' &&
+    ubicacion.state.fichaMaquina.startsWith('/maquinas/') ? ubicacion.state.fichaMaquina : undefined
 
   // Recuperar sesión cuando se abre o recarga la aplicación.
   useEffect(() => {
@@ -219,9 +224,9 @@ function AppRoutes() {
         path="/login"
         element={
           usuario ? (
-            <Navigate to="/menu" replace/>
+            <Navigate to={destinoQr ?? '/menu'} replace/>
           ) : (
-            <Login onLogin={manejarLogin} />
+            <Login onLogin={manejarLogin} destino={destinoQr} />
           )
         }
       />
@@ -346,6 +351,32 @@ function AppRoutes() {
             )}
           </RutaProtegida>
         }
+      />
+
+      <Route
+        path="/maquinaria"
+        element={
+          <RutaProtegida usuario={usuario} rol={['mantenimiento', 'encargado']}>
+            {usuario && (
+              <Panel usuario={usuario} titulo="Maquinaria" onLogout={manejarLogout}>
+                <Maquinaria esEncargado={usuario.rol === 'encargado'} />
+              </Panel>
+            )}
+          </RutaProtegida>
+        }
+      />
+
+      <Route
+        path="/maquinas/:codigo"
+        element={usuario ? (
+          <RutaProtegida usuario={usuario} rol={['operario', 'mantenimiento', 'encargado']}>
+            <Panel usuario={usuario} titulo="Ficha de máquina" onLogout={manejarLogout}>
+              <FichaMaquina esOperario={usuario.rol === 'operario'} />
+            </Panel>
+          </RutaProtegida>
+        ) : (
+          <Navigate to="/login" replace state={{ fichaMaquina: ubicacion.pathname }} />
+        )}
       />
 
       {/* GESTIÓN DE MÁQUINAS - ENCARGADO */}

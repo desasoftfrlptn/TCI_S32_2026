@@ -11,6 +11,7 @@ class Maquina(SQLModel, table=True):
     codigo: str = Field(primary_key=True)
     tag: str
     nombre: str
+    tipo: str | None = None
     linea: str | None = None
     area: str | None = None
     estado: str | None = None

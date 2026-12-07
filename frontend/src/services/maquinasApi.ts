@@ -1,11 +1,12 @@
 import { obtenerToken } from './authApi'
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000'
+const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:8001').replace(/\/$/, '')
 
 export type Maquina = {
   codigo: string
   nombre: string
   tag: string
+  tipo: string | null
   linea?: string | null
   area?: string | null
   estado?: string | null
@@ -14,6 +15,13 @@ export type Maquina = {
 export type RepuestoCatalogo = {
   codigo: string
   nombre: string
+}
+
+export type RepuestoAsociado = RepuestoCatalogo & {
+  stock_fisico: number
+  stock_reservado: number
+  stock_disponible: number
+  ubicacion: { codigo: string; descripcion: string | null } | null
 }
 
 export type RepuestoNuevo = {
@@ -28,17 +36,13 @@ export type Asociaciones = {
   repuestos_nuevos: RepuestoNuevo[]
 }
 
-export type MaquinaNueva = Maquina & Asociaciones
+export type MaquinaNueva = Maquina & Asociaciones & { tipo: string }
 
-// Realizar consultas autenticadas al backend.
-async function consultar<T>(
-  ruta: string,
-  opciones: RequestInit = {},
-): Promise<T> {
+async function solicitar(ruta: string, opciones: RequestInit = {}) {
   const respuesta = await fetch(`${API_URL}${ruta}`, {
     ...opciones,
     headers: {
-      'Content-Type': 'application/json',
+      ...(opciones.body && { 'Content-Type': 'application/json' }),
       Authorization: `Bearer ${obtenerToken()}`,
     },
   })
@@ -46,19 +50,31 @@ async function consultar<T>(
   if (!respuesta.ok) {
     const error = await respuesta.json().catch(() => null)
 
-    throw new Error(
-      typeof error?.detail === 'string'
-        ? error.detail
-        : 'No se pudo completar la operación',
-    )
+    if (typeof error?.detail === 'string') throw new Error(error.detail)
+    if (Array.isArray(error?.detail)) throw new Error('Revisá los datos ingresados.')
+    throw new Error('No se pudo completar la operación.')
   }
 
-  return respuesta.json()
+  return respuesta
+}
+
+async function consultar<T>(ruta: string, opciones?: RequestInit): Promise<T> {
+  return (await solicitar(ruta, opciones)).json()
 }
 
 // Obtener todas las máquinas.
 export function listarMaquinas() {
   return consultar<Maquina[]>('/api/maquinas')
+}
+
+export function obtenerMaquina(codigo: string) {
+  return consultar<Maquina>(`/api/maquinas/${encodeURIComponent(codigo)}`)
+}
+
+export async function obtenerQrMaquina(codigo: string) {
+  const parametros = new URLSearchParams({ base_url: window.location.origin })
+  const respuesta = await solicitar(`/api/maquinas/${encodeURIComponent(codigo)}/qr?${parametros}`)
+  return respuesta.blob()
 }
 
 // Obtener todos los repuestos.
@@ -68,7 +84,7 @@ export function listarRepuestos() {
 
 // Obtener los repuestos asociados a una máquina.
 export function listarRepuestosMaquina(codigo: string) {
-  return consultar<RepuestoCatalogo[]>(
+  return consultar<RepuestoAsociado[]>(
     `/api/maquinas/${encodeURIComponent(codigo)}/repuestos`,
   )
 }
@@ -86,7 +102,7 @@ export function actualizarAsociaciones(
   codigo: string,
   datos: Asociaciones,
 ) {
-  return consultar(
+  return solicitar(
     `/api/maquinas/${encodeURIComponent(codigo)}/repuestos`,
     {
       method: 'PUT',
