@@ -1,4 +1,3 @@
-
 from sqlmodel import Session, select
 
 from app.models.usuario import Usuario, RolUsuario
@@ -32,10 +31,10 @@ def preparar_notificaciones_compra(
         notificaciones.append({
             "destinatario": usuario.email,
             "nombre": usuario.nombre,
-            "asunto": "Pedido de compra {pedido.urgencia}.",
+            "asunto": f"Pedido de compra {pedido.urgencia}.",
             "mensaje": (
                 f"Se generó el pedido {pedido.codigo}. "
-                "Requiere atención {pedido.urgencia}."
+                f"Requiere atención {pedido.urgencia}."
             ),
             "estado": "simulada"
         })
