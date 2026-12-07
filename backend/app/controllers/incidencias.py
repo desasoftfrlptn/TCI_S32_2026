@@ -3,13 +3,15 @@ import logging
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, field_validator
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse
+from starlette.datastructures import UploadFile
+from pydantic import BaseModel, Field, field_validator, ValidationError
 from sqlmodel import Session, select
 
 from app.auth_dependencies import (
     obtener_usuario_actual,
-    requiere_roles
+    requiere_roles,
 )
 
 from app.database import get_session
@@ -18,14 +20,20 @@ from app.models.mantenimiento import (
     Incidencia,
     Maquina,
     Reparacion,
-    InformeResolucion
+    InformeResolucion,
 )
 
 from app.models.usuario import RolUsuario, Usuario
 
+from app.services.fotografias import (
+    guardar_fotografias,
+    eliminar_fotografias,
+    DIRECTORIO_FOTOS,
+)
+
 from app.services.notificaciones_incidencias import (
     notificar_incidencia_reportada,
-    notificar_informe_resolucion
+    notificar_informe_resolucion,
 )
 
 
@@ -36,6 +44,10 @@ router = APIRouter(
     tags=["Incidencias"]
 )
 
+
+# --------------------------------------------------
+# MODELOS DE ENTRADA
+# --------------------------------------------------
 
 class IncidenciaCrear(BaseModel):
 
@@ -74,6 +86,10 @@ class IncidenciaActualizarEstado(BaseModel):
     informe_resolucion: str | None = None
 
 
+# --------------------------------------------------
+# CONSULTAR INCIDENCIAS
+# --------------------------------------------------
+
 @router.get("/")
 def listar_incidencias(
     session: Session = Depends(get_session),
@@ -82,6 +98,7 @@ def listar_incidencias(
 
     consulta = select(Incidencia)
 
+    # Los operarios solamente ven sus incidencias.
     if usuario.rol == RolUsuario.OPERARIO:
 
         consulta = consulta.where(
@@ -91,40 +108,112 @@ def listar_incidencias(
     return session.exec(consulta).all()
 
 
+# --------------------------------------------------
+# REPORTAR INCIDENCIA - OPERARIO
+# --------------------------------------------------
+
 @router.post("/", status_code=201)
-def crear_incidencia(
-    datos: IncidenciaCrear,
+async def crear_incidencia(
+    request: Request,
     session: Session = Depends(get_session),
     usuario: Usuario = Depends(
         requiere_roles(RolUsuario.OPERARIO)
     )
 ):
 
-    maquina = session.get(
-        Maquina,
-        datos.codigo_maquina
-    )
+    fotos = []
+    formulario = None
+    nombres_fotos = []
 
-    if maquina is None:
-        raise HTTPException(
-            status_code=404,
-            detail="La máquina indicada no existe"
+    try:
+
+        # Identificar el tipo de solicitud.
+        tipo = request.headers.get("content-type", "")
+
+        # Recibir datos y fotografías mediante formulario.
+        if tipo.startswith("multipart/form-data"):
+
+            formulario = await request.form(max_files=3)
+
+            datos = IncidenciaCrear(
+                codigo_maquina=formulario.get("codigo_maquina"),
+                descripcion=formulario.get("descripcion"),
+                turno=formulario.get("turno")
+            )
+
+            fotos = formulario.getlist("fotos")
+
+            if any(
+                not isinstance(foto, UploadFile)
+                for foto in fotos
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Las fotografías deben ser archivos"
+                )
+
+        # Mantener compatibilidad con solicitudes JSON.
+        else:
+
+            datos = IncidenciaCrear.model_validate(
+                await request.json()
+            )
+
+        # Verificar que la máquina exista.
+        maquina = session.get(
+            Maquina,
+            datos.codigo_maquina
         )
 
-    nueva_incidencia = Incidencia(
-        codigo_maquina=datos.codigo_maquina,
-        descripcion=datos.descripcion,
-        turno=datos.turno,
-        usuario_reportante_id=usuario.id
-    )
+        if maquina is None:
+            raise HTTPException(
+                status_code=404,
+                detail="La máquina indicada no existe"
+            )
 
-    session.add(nueva_incidencia)
-    session.commit()
+        # LD-05: Validar y almacenar las fotografías.
+        nombres_fotos = guardar_fotografias(fotos)
+
+        # Registrar automáticamente al usuario autenticado.
+        nueva_incidencia = Incidencia(
+            codigo_maquina=datos.codigo_maquina,
+            descripcion=datos.descripcion,
+            turno=datos.turno,
+            usuario_reportante_id=usuario.id,
+            fotos=nombres_fotos
+        )
+
+        session.add(nueva_incidencia)
+        session.commit()
+
+    except (ValidationError, ValueError):
+
+        session.rollback()
+        eliminar_fotografias(nombres_fotos)
+
+        raise HTTPException(
+            status_code=422,
+            detail="Los datos de la incidencia no son válidos"
+        )
+
+    except Exception:
+
+        session.rollback()
+        eliminar_fotografias(nombres_fotos)
+
+        raise
+
+    finally:
+
+        # Cerrar los archivos temporales recibidos.
+        if formulario is not None:
+            await formulario.close()
+
     session.refresh(nueva_incidencia)
 
     incidencia_id = nueva_incidencia.id
 
-    # RN-09: Notificación de incidencia reportada.
+    # RN-09: Notificar después de guardar la incidencia.
     try:
 
         notificar_incidencia_reportada(
@@ -146,6 +235,10 @@ def crear_incidencia(
     return nueva_incidencia
 
 
+# --------------------------------------------------
+# CONSULTAR UNA INCIDENCIA
+# --------------------------------------------------
+
 @router.get("/{incidencia_id}")
 def obtener_incidencia(
     incidencia_id: int,
@@ -164,6 +257,7 @@ def obtener_incidencia(
             detail="La incidencia no existe"
         )
 
+    # Un operario no puede consultar incidencias ajenas.
     if (
         usuario.rol == RolUsuario.OPERARIO
         and incidencia.usuario_reportante_id != usuario.id
@@ -175,6 +269,66 @@ def obtener_incidencia(
 
     return incidencia
 
+
+# --------------------------------------------------
+# CONSULTAR FOTOGRAFÍA DE UNA INCIDENCIA
+# --------------------------------------------------
+
+@router.get("/{incidencia_id}/fotos/{nombre}")
+def obtener_fotografia(
+    incidencia_id: int,
+    nombre: str,
+    session: Session = Depends(get_session),
+    usuario: Usuario = Depends(obtener_usuario_actual)
+):
+
+    incidencia = session.get(
+        Incidencia,
+        incidencia_id
+    )
+
+    if incidencia is None:
+        raise HTTPException(
+            status_code=404,
+            detail="La incidencia no existe"
+        )
+
+    # Un operario no puede consultar fotografías ajenas.
+    if (
+        usuario.rol == RolUsuario.OPERARIO
+        and incidencia.usuario_reportante_id != usuario.id
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="No tenés permiso para consultar esta fotografía"
+        )
+
+    # Verificar que la fotografía pertenezca a la incidencia.
+    if nombre not in incidencia.fotos:
+        raise HTTPException(
+            status_code=404,
+            detail="La fotografía no existe"
+        )
+
+    ruta = DIRECTORIO_FOTOS / nombre
+
+    # Verificar que el archivo exista y esté dentro
+    # del directorio autorizado.
+    if (
+        ruta.resolve().parent != DIRECTORIO_FOTOS.resolve()
+        or not ruta.is_file()
+    ):
+        raise HTTPException(
+            status_code=404,
+            detail="La fotografía no está disponible"
+        )
+
+    return FileResponse(ruta)
+
+
+# --------------------------------------------------
+# CONSULTAR INFORME DE RESOLUCIÓN
+# --------------------------------------------------
 
 @router.get("/{incidencia_id}/informe")
 def obtener_informe_resolucion(
@@ -223,6 +377,10 @@ def obtener_informe_resolucion(
     return informe
 
 
+# --------------------------------------------------
+# ACTUALIZAR ESTADO - MANTENIMIENTO
+# --------------------------------------------------
+
 @router.patch("/{incidencia_id}/estado")
 def actualizar_estado_incidencia(
     incidencia_id: int,
@@ -257,6 +415,7 @@ def actualizar_estado_incidencia(
             detail="Estado de incidencia no válido"
         )
 
+    # Validar la transición de estado.
     if (
         incidencia.estado != "en_reparacion"
         or datos.estado != "resuelta"
@@ -266,6 +425,7 @@ def actualizar_estado_incidencia(
             detail="Solo se pueden finalizar incidencias en reparación"
         )
 
+    # Buscar y bloquear la reparación asociada.
     reparacion = session.exec(
         select(Reparacion)
         .where(
@@ -283,6 +443,7 @@ def actualizar_estado_incidencia(
             detail="No existe una reparación activa para esta incidencia"
         )
 
+    # Validar el informe obligatorio.
     descripcion_informe = (
         datos.informe_resolucion or ""
     ).strip()

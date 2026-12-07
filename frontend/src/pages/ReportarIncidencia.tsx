@@ -1,5 +1,4 @@
-
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { ScanLine } from 'lucide-react'
 import { obtenerToken } from '../services/authApi'
 import EscanerQR from '../components/EscanerQR'
@@ -55,6 +54,20 @@ function obtenerMensajeError(
   }
 
   return datos.mensaje ?? mensaje
+}
+
+function VistaPreviaFoto({ foto }: { foto: File }) {
+  const [url, setUrl] = useState('')
+
+  useEffect(() => {
+    const temporal = URL.createObjectURL(foto)
+    setUrl(temporal)
+    return () => URL.revokeObjectURL(temporal)
+  }, [foto])
+
+  return url ? (
+    <img src={url} alt={foto.name} className="h-20 w-20 shrink-0 rounded-lg object-cover" />
+  ) : null
 }
 
 export default function ReportarIncidencia() {
@@ -137,6 +150,18 @@ export default function ReportarIncidencia() {
       return
     }
 
+    if (seleccionadas.some((foto) => !['image/jpeg', 'image/png', 'image/webp'].includes(foto.type))) {
+      setError('Solo se permiten imágenes JPG, PNG y WEBP.')
+      setFotos([])
+      return
+    }
+
+    if (seleccionadas.some((foto) => foto.size > 5 * 1024 * 1024 || foto.size === 0)) {
+      setError('Cada fotografía debe pesar entre 1 byte y 5 MB.')
+      setFotos([])
+      return
+    }
+
     setFotos(seleccionadas)
     setError('')
   }
@@ -193,15 +218,20 @@ export default function ReportarIncidencia() {
         )
       }
 
+      const formulario = new FormData()
+      formulario.append('codigo_maquina', nuevaIncidencia.codigo_maquina)
+      formulario.append('descripcion', nuevaIncidencia.descripcion)
+      formulario.append('turno', nuevaIncidencia.turno)
+      fotos.forEach((foto) => formulario.append('fotos', foto))
+
       const respuesta = await fetch(
         `${API_URL}/api/incidencias/`,
         {
           method: 'POST',
           headers: {
-            'Content-Type': 'application/json',
             Authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify(nuevaIncidencia),
+          body: formulario,
         }
       )
 
@@ -234,6 +264,8 @@ export default function ReportarIncidencia() {
       setResultado(datos)
       setDescripcion('')
       setFotos([])
+      const inputFotos = document.getElementById('fotos') as HTMLInputElement | null
+      if (inputFotos) inputFotos.value = ''
     } catch (errorDesconocido) {
       setError(
         errorDesconocido instanceof Error
@@ -449,21 +481,20 @@ export default function ReportarIncidencia() {
             </div>
 
             <p className="mt-3 rounded-lg border border-[#D5E2EF] bg-surface-container-low p-3 text-sm text-on-surface-variant">
-              Esta función está en desarrollo: las fotos seleccionadas
-              no se envían ni se guardan con la incidencia.
+              Adjuntá hasta 3 fotografías JPG, PNG o WEBP de hasta 5 MB cada una. Se guardarán con la incidencia.
             </p>
 
             <label
               htmlFor="fotos"
               className="mb-2 mt-4 block text-base font-semibold"
             >
-              Seleccionar fotografías (solo vista previa de nombres)
+              Seleccionar fotografías
             </label>
 
             <input
               id="fotos"
               type="file"
-              accept="image/*"
+              accept="image/jpeg,image/png,image/webp"
               multiple
               disabled={enviando}
               onChange={(evento) => {
@@ -478,6 +509,7 @@ export default function ReportarIncidencia() {
                 }
 
                 seleccionarFotos(evento.target.files)
+                evento.target.value = ''
               }}
               className="min-h-12 w-full rounded-lg border border-outline bg-white p-3 text-base text-on-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
             />
@@ -487,7 +519,8 @@ export default function ReportarIncidencia() {
                 key={`${foto.name}-${indice}`}
                 className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3"
               >
-                <span className="min-w-0 break-all text-sm">
+                <VistaPreviaFoto foto={foto} />
+                <span className="min-w-0 flex-1 break-all text-sm">
                   {foto.name}
                 </span>
 
@@ -577,6 +610,9 @@ export default function ReportarIncidencia() {
 
               <p>
                 <strong>Turno:</strong> {resultado.turno}
+              </p>
+              <p>
+                <strong>Fotografías guardadas:</strong> {resultado.fotos.length}
               </p>
 
               <p>

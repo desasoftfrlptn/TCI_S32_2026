@@ -1,11 +1,6 @@
-
 import { useEffect, useState } from 'react'
-
-import type {
-  Incidencia,
-  InformeResolucion
-} from '../types/incidencias'
-
+import { obtenerToken } from '../services/authApi'
+import type { Incidencia, InformeResolucion } from '../types/incidencias'
 import {
   listarIncidencias,
   iniciarReparacion,
@@ -13,27 +8,95 @@ import {
   obtenerInformeResolucion
 } from '../services/incidenciasApi'
 
-export default function GestionarIncidencias() {
+const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:8001'
 
+function Fotografia({ id, nombre, indice }: { id: number; nombre: string; indice: number }) {
+  const [url, setUrl] = useState('')
+  const [error, setError] = useState('')
+  const [ampliada, setAmpliada] = useState(false)
+
+  useEffect(() => {
+    const controlador = new AbortController()
+    let temporal = ''
+    let activo = true
+    setUrl('')
+    setError('')
+    async function cargar() {
+      try {
+        const token = obtenerToken()
+        if (!token) throw new Error('Tu sesión no está activa.')
+        const respuesta = await fetch(
+          `${API_URL}/api/incidencias/${id}/fotos/${encodeURIComponent(nombre)}`,
+          { headers: { Authorization: `Bearer ${token}` }, signal: controlador.signal }
+        )
+        if (!respuesta.ok) throw new Error(`No se pudo recuperar la fotografía (${respuesta.status}).`)
+        const imagen = await respuesta.blob()
+        if (!activo) return
+        temporal = URL.createObjectURL(imagen)
+        setUrl(temporal)
+      } catch (e) {
+        if (activo) setError(e instanceof Error ? e.message : 'No se pudo cargar la imagen.')
+      }
+    }
+    void cargar()
+    return () => {
+      activo = false
+      controlador.abort()
+      if (temporal) URL.revokeObjectURL(temporal)
+    }
+  }, [id, nombre])
+
+  if (error) return <p role="alert" className="text-sm text-red-700">{error}</p>
+  if (!url) return <p className="text-sm text-slate-500">Cargando fotografía...</p>
+
+  return (
+    <div>
+      <button type="button" onClick={() => setAmpliada(!ampliada)}
+        aria-expanded={ampliada}
+        className="w-full rounded-lg border border-slate-200 p-1 focus-visible:outline-2 focus-visible:outline-primary">
+        <img src={url} alt={`Fotografía ${indice + 1} de la incidencia ${id}`}
+          className={`w-full rounded-md object-contain ${ampliada ? 'max-h-[70vh]' : 'h-32'}`}
+          onError={() => setError('No se pudo visualizar la fotografía.')} />
+        <span className="block py-1 text-xs text-primary">{ampliada ? 'Reducir imagen' : 'Ampliar imagen'}</span>
+      </button>
+    </div>
+  )
+}
+
+function RegistroFotografico({ incidencia }: { incidencia: Incidencia }) {
+  const [visible, setVisible] = useState(false)
+  const fotos = incidencia.fotos ?? []
+  return (
+    <section className="rounded-lg border border-slate-200 p-4">
+      <p className="text-xs font-bold uppercase text-slate-500">Registro fotográfico</p>
+      <p className="mt-2 text-sm">{fotos.length === 0 ? 'Sin fotografías adjuntas.' : `${fotos.length} ${fotos.length === 1 ? 'fotografía' : 'fotografías'}`}</p>
+      {fotos.length > 0 && (
+        <>
+          <button type="button" aria-expanded={visible} onClick={() => setVisible(!visible)}
+            className="mt-3 rounded-lg border border-primary px-3 py-2 text-sm font-semibold text-primary hover:bg-slate-50">
+            {visible ? 'Ocultar fotografías' : 'Ver fotografías'}
+          </button>
+          {visible && <div className="mt-3 space-y-3">
+            {fotos.map((nombre, indice) => <Fotografia key={`${nombre}-${indice}`} id={incidencia.id} nombre={nombre} indice={indice} />)}
+          </div>}
+        </>
+      )}
+    </section>
+  )
+}
+
+export default function GestionarIncidencias() {
   const [incidencias, setIncidencias] = useState<Incidencia[]>([])
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState('')
   const [mensaje, setMensaje] = useState('')
   const [procesando, setProcesando] = useState<number | null>(null)
   const [busqueda, setBusqueda] = useState('')
+  const [descripciones, setDescripciones] = useState<Record<number, string>>({})
+  const [informes, setInformes] = useState<Record<number, InformeResolucion>>({})
+  const [consultandoInforme, setConsultandoInforme] = useState<number | null>(null)
 
-  const [descripciones, setDescripciones] = useState<
-    Record<number, string>
-  >({})
-
-  const [informes, setInformes] = useState<
-    Record<number, InformeResolucion>
-  >({})
-
-  const [consultandoInforme, setConsultandoInforme] =
-    useState<number | null>(null)
-
-  // Consultar las incidencias al ingresar.
+  // Consultar las incidencias al ingresar a la pantalla.
   useEffect(() => {
     listarIncidencias()
       .then(setIncidencias)
@@ -41,15 +104,13 @@ export default function GestionarIncidencias() {
       .finally(() => setCargando(false))
   }, [])
 
-  // Iniciar una reparación.
+  // Iniciar la reparación de una incidencia.
   async function comenzarReparacion(id: number) {
-
     setError('')
     setMensaje('')
     setProcesando(id)
 
     try {
-
       await iniciarReparacion(id)
 
       setMensaje('Reparación iniciada correctamente.')
@@ -58,129 +119,60 @@ export default function GestionarIncidencias() {
       setIncidencias(datos)
 
     } catch (error) {
-
       setError(
         error instanceof Error
           ? error.message
           : 'No se pudo iniciar la reparación.'
       )
-
     } finally {
-
       setProcesando(null)
-
     }
   }
 
-  // Finalizar una reparación con su informe.
   async function finalizarReparacion(id: number) {
-
+    const descripcion = (descripciones[id] || '').trim()
+    if (descripcion.length < 5) return
     setError('')
     setMensaje('')
-
-    const descripcion = (descripciones[id] || '').trim()
-
-    if (descripcion.length < 5) {
-
-      setError(
-        'El informe de resolución debe contener al menos 5 caracteres.'
-      )
-
-      return
-    }
-
     setProcesando(id)
-
     try {
-
-      const incidenciaActualizada =
-        await actualizarEstadoIncidencia(id, {
-          estado: 'resuelta',
-          informe_resolucion: descripcion
-        })
-
-      setIncidencias((anteriores) =>
-        anteriores.map((incidencia) =>
-          incidencia.id === id
-            ? incidenciaActualizada
-            : incidencia
-        )
-      )
-
-      setMensaje(
-        'Reparación finalizada e informe registrado correctamente.'
-      )
-
-      setDescripciones((anteriores) => {
-
-        const nuevas = { ...anteriores }
-
-        delete nuevas[id]
-
-        return nuevas
+      const actualizada = await actualizarEstadoIncidencia(id, {
+        estado: 'resuelta',
+        informe_resolucion: descripcion
       })
-
+      setIncidencias(anteriores => anteriores.map(i => i.id === id ? actualizada : i))
+      setDescripciones(anteriores => ({ ...anteriores, [id]: '' }))
+      setMensaje('Reparación finalizada correctamente.')
     } catch (error) {
-
-      setError(
-        error instanceof Error
-          ? error.message
-          : 'No se pudo finalizar la reparación.'
-      )
-
+      setError(error instanceof Error ? error.message : 'No se pudo finalizar la reparación.')
     } finally {
-
       setProcesando(null)
-
     }
   }
 
-  // Consultar un informe almacenado.
   async function consultarInforme(id: number) {
-
     setError('')
     setConsultandoInforme(id)
-
     try {
-
       const informe = await obtenerInformeResolucion(id)
-
-      setInformes((anteriores) => ({
-        ...anteriores,
-        [id]: informe
-      }))
-
+      setInformes(anteriores => ({ ...anteriores, [id]: informe }))
     } catch (error) {
-
-      setError(
-        error instanceof Error
-          ? error.message
-          : 'No se pudo consultar el informe.'
-      )
-
+      setError(error instanceof Error ? error.message : 'No se pudo consultar el informe.')
     } finally {
-
       setConsultandoInforme(null)
-
     }
   }
 
-  // Ocultar el informe de resolución.
   function ocultarInforme(id: number) {
-
-    setInformes((anteriores) => {
-
-      const nuevos = { ...anteriores }
-
-      delete nuevos[id]
-
-      return nuevos
+    setInformes(anteriores => {
+      const copia = { ...anteriores }
+      delete copia[id]
+      return copia
     })
   }
 
-  // Normalizar el texto para buscar.
+  // Normalizar el texto para buscar sin distinguir mayúsculas ni tildes.
   function normalizarTexto(texto: string) {
-
     return texto
       .toLowerCase()
       .normalize('NFD')
@@ -188,9 +180,8 @@ export default function GestionarIncidencias() {
       .trim()
   }
 
-  // Filtrar las incidencias.
+  // Filtrar las incidencias según el texto ingresado.
   const incidenciasFiltradas = incidencias.filter((incidencia) => {
-
     const texto = normalizarTexto(busqueda)
 
     return [
@@ -203,7 +194,6 @@ export default function GestionarIncidencias() {
   })
 
   return (
-
     <main className="min-h-screen bg-surface px-3 py-6 text-on-surface sm:px-6 sm:py-8">
 
       <div className="mx-auto max-w-5xl space-y-5">
@@ -226,7 +216,6 @@ export default function GestionarIncidencias() {
         </header>
 
         {/* Buscador de incidencias */}
-
         <section className="rounded-xl bg-white p-5 shadow-sm sm:p-6">
 
           <label
@@ -266,7 +255,6 @@ export default function GestionarIncidencias() {
         </section>
 
         {/* Mensaje de carga */}
-
         {cargando && (
           <p className="text-sm text-slate-500">
             Cargando incidencias...
@@ -274,7 +262,6 @@ export default function GestionarIncidencias() {
         )}
 
         {/* Mensaje de error */}
-
         {error && (
           <div
             role="alert"
@@ -285,7 +272,6 @@ export default function GestionarIncidencias() {
         )}
 
         {/* Mensaje de confirmación */}
-
         {mensaje && (
           <div
             role="status"
@@ -295,8 +281,7 @@ export default function GestionarIncidencias() {
           </div>
         )}
 
-        {/* No hay incidencias */}
-
+        {/* No hay incidencias registradas */}
         {!cargando && !error && incidencias.length === 0 && (
           <section className="rounded-xl bg-white p-6 shadow-sm">
             <p>No hay incidencias registradas.</p>
@@ -304,20 +289,16 @@ export default function GestionarIncidencias() {
         )}
 
         {/* No hay resultados para la búsqueda */}
-
         {!cargando &&
           !error &&
           incidencias.length > 0 &&
           incidenciasFiltradas.length === 0 && (
-
             <section className="rounded-xl bg-white p-6 text-slate-600 shadow-sm">
               No se encontraron incidencias para esta búsqueda.
             </section>
-
           )}
 
         {/* Listado de incidencias */}
-
         <div className="grid gap-5 sm:grid-cols-2">
 
           {incidenciasFiltradas.map((incidencia) => (
@@ -333,6 +314,7 @@ export default function GestionarIncidencias() {
                   {incidencia.codigo || `INC-${incidencia.id}`}
                 </h2>
 
+                {/* Estado de la incidencia */}
                 <span
                   className={`rounded-full px-3 py-1 text-xs font-bold ${
                     incidencia.estado === 'reportada'
@@ -352,7 +334,6 @@ export default function GestionarIncidencias() {
               </div>
 
               {/* Información de la incidencia */}
-
               <div className="mt-4 flex-1 space-y-3 text-slate-700">
 
                 <p>
@@ -372,6 +353,8 @@ export default function GestionarIncidencias() {
 
                 </div>
 
+                <RegistroFotografico incidencia={incidencia} />
+
                 <p>
                   <strong>Turno:</strong>{' '}
                   {incidencia.turno}
@@ -382,32 +365,28 @@ export default function GestionarIncidencias() {
                   {new Date(incidencia.fecha_hora).toLocaleString('es-AR')}
                 </p>
 
+                {/* Mostrar la fecha de cierre si existe */}
                 {incidencia.fecha_cierre && (
-
                   <p className="text-sm text-slate-600">
                     <strong>Fecha de cierre:</strong>{' '}
                     {new Date(incidencia.fecha_cierre).toLocaleString('es-AR')}
                   </p>
-
                 )}
 
               </div>
 
-              {/* Iniciar reparación */}
-
+              {/* Botón para iniciar la reparación */}
               {incidencia.estado === 'reportada' && (
-
                 <button
                   type="button"
                   disabled={procesando !== null}
                   onClick={() => comenzarReparacion(incidencia.id)}
-                  className="mt-5 min-h-12 w-full rounded-lg bg-primary px-5 py-3 font-bold text-white hover:bg-[#004B76] disabled:cursor-not-allowed disabled:bg-slate-400"
+                  className="mt-5 min-h-12 w-full rounded-lg bg-primary px-5 py-3 font-bold text-white hover:bg-[#004B76] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:bg-slate-400"
                 >
                   {procesando === incidencia.id
                     ? 'Procesando...'
                     : 'Iniciar reparación'}
                 </button>
-
               )}
 
               {/* LD-05: Registrar informe de resolución */}
