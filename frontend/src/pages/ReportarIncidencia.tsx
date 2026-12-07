@@ -1,7 +1,9 @@
 
-import { useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { ScanLine } from 'lucide-react'
 import { obtenerToken } from '../services/authApi'
+import { obtenerMaquina, type Maquina } from '../services/maquinasApi'
 import EscanerQR from '../components/EscanerQR'
 import SelectorCatalogo from '../components/SelectorCatalogo'
 import {
@@ -9,15 +11,6 @@ import {
   listarRepuestosMaquina,
   type OpcionCatalogo,
 } from '../services/repuestosApi'
-
-type Maquina = {
-  codigo: string
-  tag: string
-  nombre: string
-  linea?: string | null
-  area?: string | null
-  estado?: string | null
-}
 
 type Turno = 'mañana' | 'tarde' | 'noche'
 
@@ -65,7 +58,14 @@ function obtenerMensajeError(
 }
 
 export default function ReportarIncidencia() {
-  const [codigoMaquina, setCodigoMaquina] = useState('')
+  const [parametros] = useSearchParams()
+  const codigoInicial = parametros.get('maquina')?.trim() ?? ''
+  return <FormularioIncidencia key={codigoInicial} codigoInicial={codigoInicial} />
+}
+
+function FormularioIncidencia({ codigoInicial }: { codigoInicial: string }) {
+  const consultaActual = useRef(0)
+  const [codigoMaquina, setCodigoMaquina] = useState(codigoInicial)
   const [descripcion, setDescripcion] = useState('')
   const [turno, setTurno] = useState<Turno>('mañana')
   const [maquina, setMaquina] = useState<Maquina | null>(null)
@@ -76,7 +76,7 @@ export default function ReportarIncidencia() {
   const [repuestosSeleccionados, setRepuestosSeleccionados] = useState<string[]>([])
   const [cargandoMaquinas, setCargandoMaquinas] = useState(true)
 
-  const [consultando, setConsultando] = useState(false)
+  const [consultando, setConsultando] = useState(Boolean(codigoInicial))
   const [enviando, setEnviando] = useState(false)
   const [error, setError] = useState('')
   const [resultado, setResultado] = useState<Incidencia | null>(null)
@@ -98,72 +98,47 @@ useEffect(() => {
     .finally(() => setCargandoMaquinas(false))
 }, [])
 
-  // Recibir el código identificado por el lector QR.
-  function manejarQRDetectado(codigo: string) {
+  const cargarMaquina = useCallback((codigo: string) => {
+    const consulta = ++consultaActual.current
+    if (!codigo) return
+
+    Promise.all([obtenerMaquina(codigo), listarRepuestosMaquina(codigo)])
+      .then(([datos, asociados]) => {
+        if (consulta !== consultaActual.current) return
+        setMaquina(datos)
+        setRepuestos(asociados)
+      })
+      .catch((fallo: unknown) => {
+        if (consulta === consultaActual.current) {
+          setError(fallo instanceof Error ? fallo.message : 'No se pudo identificar la máquina.')
+        }
+      })
+      .finally(() => {
+        if (consulta === consultaActual.current) setConsultando(false)
+      })
+  }, [])
+
+  useEffect(() => {
+    if (codigoInicial) void cargarMaquina(codigoInicial)
+    return () => { consultaActual.current += 1 }
+  }, [codigoInicial, cargarMaquina])
+
+  const consultarMaquina = useCallback((codigoSeleccionado: string) => {
+    const codigo = codigoSeleccionado.trim()
+    setCodigoMaquina(codigo)
+    setMaquina(null)
+    setRepuestos([])
+    setRepuestosSeleccionados([])
+    setResultado(null)
+    setError('')
+    setConsultando(Boolean(codigo))
+    void cargarMaquina(codigo)
+  }, [cargarMaquina])
+
+  const manejarQRDetectado = useCallback((codigo: string) => {
     setMostrarEscaner(false)
     void consultarMaquina(codigo)
-  }
-
-  // Consultar máquina por código.
-  async function consultarMaquina(codigoSeleccionado: string) {
-    const codigo = codigoSeleccionado.trim()
-
-  setCodigoMaquina(codigo)
-  setMaquina(null)
-  setRepuestos([])
-  setRepuestosSeleccionados([])
-  setResultado(null)
-  setError('')
-
-  if (!codigo) return
-
-  setConsultando(true)
-
-  try {
-    const token = obtenerToken()
-
-    if (!token) {
-      throw new Error('No hay una sesión activa.')
-    }
-
-    const respuesta = await fetch(
-      `${API_URL}/api/maquinas/${encodeURIComponent(codigo)}`,
-      {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      }
-    )
-
-    if (!respuesta.ok) {
-      const datos: ErrorApi =
-        await respuesta.json().catch(() => ({}))
-
-      throw new Error(
-        obtenerMensajeError(
-          datos,
-          'No se pudo identificar la máquina.'
-        )
-      )
-    }
-
-    const datos: Maquina = await respuesta.json()
-    const asociados = await listarRepuestosMaquina(codigo)
-
-    setMaquina(datos)
-    setRepuestos(asociados)
-
-  } catch (errorDesconocido) {
-    setError(
-      errorDesconocido instanceof Error
-        ? errorDesconocido.message
-        : 'No se pudo conectar con FastAPI.'
-    )
-  } finally {
-    setConsultando(false)
-  }
-    
-  }
+  }, [consultarMaquina])
 
   // Seleccionar hasta tres fotografías de la incidencia.
   function seleccionarFotos(archivos: FileList | null) {

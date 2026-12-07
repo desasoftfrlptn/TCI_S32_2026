@@ -10,7 +10,7 @@ from sqlmodel import Session, select
 
 from app.database import engine
 from app.jwt_utils import crear_token
-from app.models.mantenimiento import Maquina, MantenimientoPreventivo, UsoRepuesto
+from app.models.mantenimiento import Maquina, MaquinaRepuesto, MantenimientoPreventivo, UsoRepuesto
 from app.models.stock import MovimientoStock, Repuesto, Reserva
 from app.models.usuario import RolUsuario, Usuario
 from app.repositories import preventivos as repo
@@ -27,6 +27,8 @@ def escenario(session):
     with Session(engine) as db:
         db.add(Maquina(codigo=codigo, tag="HU008", nombre="Máquina de pruebas HU-008"))
         db.add(Repuesto(codigo=codigo, nombre="Repuesto de pruebas HU-008", stock_fisico=10, umbral_minimo=3))
+        db.flush()
+        db.add(MaquinaRepuesto(codigo_maquina=codigo, codigo_repuesto=codigo))
         usuarios = [Usuario(nombre=rol.value, email=f"{codigo}-{rol.value}@example.test",
                             password_hash="solo-pruebas-jwt", rol=rol) for rol in RolUsuario]
         db.add_all(usuarios)
@@ -42,6 +44,7 @@ def escenario(session):
             for modelo in (MovimientoStock, UsoRepuesto, Reserva):
                 db.execute(delete(modelo).where(modelo.codigo_repuesto == codigo))
             db.execute(delete(MantenimientoPreventivo).where(MantenimientoPreventivo.codigo_maquina == codigo))
+            db.execute(delete(MaquinaRepuesto).where(MaquinaRepuesto.codigo_maquina == codigo))
             db.execute(delete(Repuesto).where(Repuesto.codigo == codigo))
             db.execute(delete(Maquina).where(Maquina.codigo == codigo))
             db.execute(delete(Usuario).where(Usuario.id.in_(ids)))
