@@ -1,3 +1,4 @@
+
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
@@ -5,7 +6,8 @@ import { useSearchParams } from 'react-router-dom'
 import ResumenStock from '../components/ResumenStock'
 import { avisoError, boton, botonSecundario, campo, mensaje, tarjeta } from '../components/estilosReservas'
 import { listarPreventivos } from '../services/preventivosApi'
-import { obtenerRepuesto } from '../services/repuestosApi'
+import { obtenerRepuesto, listarRepuestosMaquina, type OpcionCatalogo } from '../services/repuestosApi'
+import SelectorCatalogo from '../components/SelectorCatalogo'
 import { crearReserva, liberarReserva } from '../services/reservasApi'
 import { mostrarFechaProgramada, type Preventivo } from '../types/preventivos'
 import type { Repuesto } from '../types/repuestos'
@@ -18,6 +20,8 @@ export default function Reservas({ esEncargado }: { esEncargado: boolean }) {
   const [errorPlanes, setErrorPlanes] = useState('')
   const [revisionPlanes, setRevisionPlanes] = useState(0)
   const [codigo, setCodigo] = useState('')
+  const [repuestosCompatibles, setRepuestosCompatibles] = useState<OpcionCatalogo[]>([])
+  const [cargandoRepuestos, setCargandoRepuestos] = useState(Boolean(parametros.get('preventivo')))
   const [cantidad, setCantidad] = useState('')
   const [motivo, setMotivo] = useState('')
   const [repuesto, setRepuesto] = useState<Repuesto | null>(null)
@@ -37,11 +41,34 @@ export default function Reservas({ esEncargado }: { esEncargado: boolean }) {
 
   const formularioBloqueado = guardando || liberando || confirmando
   const planSeleccionado = planes?.find((plan) => String(plan.id) === preventivoId)
+  const codigoMaquina = planSeleccionado?.codigoMaquina
+
+  // Cargar los repuestos asociados a la máquina.
+  useEffect(() => {
+    if (!codigoMaquina) return
+
+    let vigente = true
+
+    listarRepuestosMaquina(codigoMaquina)
+      .then((datos) => {
+        if (vigente) setRepuestosCompatibles(datos)
+      })
+      .catch((fallo: unknown) => {
+        if (vigente) setError(mensaje(fallo))
+      })
+      .finally(() => {
+        if (vigente) setCargandoRepuestos(false)
+      })
+
+    return () => { vigente = false }
+  }, [codigoMaquina, preventivoId])
 
   useEffect(() => {
     let vigente = true
     listarPreventivos('planificado')
-      .then((datos) => { if (vigente) setPlanes(datos) })
+      .then((datos) => {
+        if (vigente) setPlanes(datos)
+      })
       .catch((fallo: unknown) => { if (vigente) setErrorPlanes(mensaje(fallo)) })
     return () => { vigente = false }
   }, [revisionPlanes])
@@ -57,7 +84,14 @@ export default function Reservas({ esEncargado }: { esEncargado: boolean }) {
   }, [confirmando, liberacion])
 
   async function identificarRepuesto() {
-    if (consultando || formularioBloqueado || !codigo.trim()) return
+    if (consultando || formularioBloqueado || !codigo.trim() || !planSeleccionado || cargandoRepuestos) return
+
+    if (!repuestosCompatibles.some((item) => item.codigo === codigo.trim())) {
+      setRepuesto(null)
+      setError('El repuesto no pertenece a la máquina seleccionada.')
+      return
+    }
+
     setConsultando(true)
     setRepuesto(null)
     setError('')
@@ -147,7 +181,17 @@ export default function Reservas({ esEncargado }: { esEncargado: boolean }) {
           <section className={`${tarjeta} space-y-3`}>
             <label htmlFor="reserva-preventivo" className="block font-semibold">Mantenimiento preventivo planificado</label>
             <select id="reserva-preventivo" className={campo} value={planSeleccionado ? preventivoId : ''}
-              onChange={(evento) => setPreventivoId(evento.target.value)} disabled={formularioBloqueado || !planes?.length} required>
+              onChange={(evento) => {
+                setPreventivoId(evento.target.value)
+                setCodigo('')
+                setRepuesto(null)
+                setRepuestosCompatibles([])
+                setCargandoRepuestos(Boolean(evento.target.value))
+                setCantidad('')
+                setError('')
+              }}
+              disabled={formularioBloqueado || consultando || !planes?.length}
+              required>
               <option value="">Seleccioná un mantenimiento</option>
               {planes?.map((plan) => <option key={plan.id} value={plan.id}>#{plan.id} · {plan.nombreMaquina} · {mostrarFechaProgramada(plan.fechaProgramada)}</option>)}
             </select>
@@ -155,31 +199,46 @@ export default function Reservas({ esEncargado }: { esEncargado: boolean }) {
             {planes?.length === 0 && <p role="status">No hay mantenimientos planificados para reservar repuestos.</p>}
             {!planes && !errorPlanes && <p role="status">Cargando mantenimientos…</p>}
             {errorPlanes && <p role="alert" className={avisoError}>{errorPlanes}</p>}
-            <button type="button" className={botonSecundario} disabled={formularioBloqueado || (!planes && !errorPlanes)} onClick={() => {
+            <button type="button" className={botonSecundario} disabled={formularioBloqueado || consultando || (!planes && !errorPlanes)} onClick={() => {
               setPlanes(null)
               setErrorPlanes('')
+              setCodigo('')
+              setRepuesto(null)
+              setRepuestosCompatibles([])
+              setCargandoRepuestos(Boolean(preventivoId))
+              setError('')
               setRevisionPlanes((anterior) => anterior + 1)
             }}>Actualizar mantenimientos</button>
           </section>
           <section className={tarjeta}>
             <h2 className="mb-4 text-lg font-bold">Identificación del repuesto</h2>
-            <label htmlFor="reserva-codigo" className="mb-2 block font-semibold">Código de repuesto</label>
-            <input
-              id="reserva-codigo"
-              className={campo}
-              value={codigo}
-              onChange={(evento) => {
-                setCodigo(evento.target.value)
+            <p className="mb-2 block font-semibold">Código de repuesto</p>
+
+            <SelectorCatalogo
+              opciones={repuestosCompatibles}
+              seleccionados={codigo ? [codigo] : []}
+              onChange={(codigos) => {
+                setCodigo(codigos[0] ?? '')
                 setRepuesto(null)
                 setError('')
               }}
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="Ejemplo: REP-VALV-304"
-              disabled={consultando || formularioBloqueado}
-              required
+              disabled={!planSeleccionado || consultando || formularioBloqueado || cargandoRepuestos}
+              placeholder="Seleccionar repuesto"
             />
-            <button type="button" onClick={identificarRepuesto} disabled={!codigo.trim() || consultando || formularioBloqueado} className={`${boton} mt-3 w-full sm:w-auto`}>
+
+            {planSeleccionado && cargandoRepuestos && (
+              <p className="mt-2 text-sm text-on-surface-variant">
+                Cargando repuestos compatibles…
+              </p>
+            )}
+
+            {planSeleccionado && !cargandoRepuestos && !error && repuestosCompatibles.length === 0 && (
+              <p className="mt-2 text-sm text-on-surface-variant">
+                Esta máquina no tiene repuestos asociados.
+              </p>
+            )}
+
+            <button type="button" onClick={identificarRepuesto} disabled={!planSeleccionado || !codigo.trim() || consultando || formularioBloqueado || cargandoRepuestos} className={`${boton} mt-3 w-full sm:w-auto`}>
               {consultando ? 'Consultando repuesto…' : 'Validar repuesto'}
             </button>
             <div role="status" ref={resultadoReserva} tabIndex={-1}>

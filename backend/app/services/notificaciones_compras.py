@@ -1,11 +1,10 @@
-
 from sqlmodel import Session, select
 
 from app.models.usuario import Usuario, RolUsuario
 from app.models.compras import PedidoCompra
 
 
-def preparar_notificaciones_compra_urgente(
+def preparar_notificaciones_compra(
     session: Session,
     pedido: PedidoCompra
 ) -> list[dict]:
@@ -15,9 +14,6 @@ def preparar_notificaciones_compra_urgente(
 
     No envía correos reales.
     """
-
-    if pedido.urgencia != "urgente":
-        return []
 
     destinatarios = session.exec(
         select(Usuario).where(
@@ -35,10 +31,10 @@ def preparar_notificaciones_compra_urgente(
         notificaciones.append({
             "destinatario": usuario.email,
             "nombre": usuario.nombre,
-            "asunto": "Pedido de compra urgente",
+            "asunto": f"Pedido de compra {pedido.urgencia}.",
             "mensaje": (
-                f"Se generó el pedido urgente {pedido.codigo}. "
-                "Requiere atención prioritaria."
+                f"Se generó el pedido {pedido.codigo}. "
+                f"Requiere atención {pedido.urgencia}."
             ),
             "estado": "simulada"
         })

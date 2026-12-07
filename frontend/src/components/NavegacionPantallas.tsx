@@ -38,6 +38,11 @@ const opciones = [
     roles: ['mantenimiento', 'encargado'],
   },
   {
+    titulo: 'Máquinas',
+    ruta: '/gestionar-maquinas',
+    roles: ['encargado'],
+  },
+  {
     titulo: 'Estadísticas',
     ruta: '/gerencia',
     roles: ['gerencia'],

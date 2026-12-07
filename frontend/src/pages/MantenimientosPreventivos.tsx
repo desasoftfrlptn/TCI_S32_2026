@@ -1,7 +1,9 @@
+
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 
 import ResumenStock from '../components/ResumenStock'
+import SelectorCatalogo from '../components/SelectorCatalogo'
 import { avisoError, boton, botonSecundario, campo, mensaje, tarjeta } from '../components/estilosReservas'
 import {
   cambiarEstadoPreventivo, listarMaquinasPreventivos, listarPreventivos,
@@ -111,6 +113,12 @@ export default function MantenimientosPreventivos({ esEncargado }: { esEncargado
 
   function enviarPlan(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault()
+
+    if (!maquinas?.some((maquina) => maquina.codigo === formulario.codigoMaquina)) {
+      setErrorOperacion('Seleccioná una máquina existente.')
+      return
+    }
+
     if (!formulario.descripcion.trim()) {
       setErrorOperacion('Completá la descripción del mantenimiento.')
       return
@@ -169,12 +177,17 @@ export default function MantenimientosPreventivos({ esEncargado }: { esEncargado
           <form className={`${tarjeta} grid gap-4 sm:grid-cols-2`} onSubmit={enviarPlan}>
             <h2 className="text-xl font-bold sm:col-span-2">Planificar mantenimiento</h2>
             <div className="min-w-0">
-              <label htmlFor="preventivo-maquina" className="mb-2 block font-semibold">Máquina</label>
-              <select id="preventivo-maquina" className={campo} required disabled={bloqueado || !maquinas?.length}
-                value={formulario.codigoMaquina} onChange={(evento) => setFormulario({ ...formulario, codigoMaquina: evento.target.value })}>
-                <option value="">Seleccioná una máquina</option>
-                {maquinas?.map((maquina) => <option key={maquina.codigo} value={maquina.codigo}>{maquina.codigo} · {maquina.nombre}</option>)}
-              </select>
+              <p className="mb-2 block font-semibold">Máquina</p>
+              <SelectorCatalogo
+                opciones={maquinas ?? []}
+                seleccionados={formulario.codigoMaquina ? [formulario.codigoMaquina] : []}
+                onChange={(codigos) => {
+                  setFormulario({ ...formulario, codigoMaquina: codigos[0] ?? '' })
+                  setErrorOperacion('')
+                }}
+                disabled={bloqueado || !maquinas?.length}
+                placeholder="Seleccionar una máquina"
+              />
               {!maquinas && !errorMaquinas && <p role="status" className="mt-2">Cargando máquinas…</p>}
               {maquinas?.length === 0 && <p role="status" className="mt-2">No hay máquinas registradas.</p>}
               {errorMaquinas && <p role="alert" className={`${avisoError} mt-2`}>Máquinas: {errorMaquinas}</p>}
@@ -189,7 +202,7 @@ export default function MantenimientosPreventivos({ esEncargado }: { esEncargado
               <textarea id="preventivo-descripcion" className={campo} rows={3} required disabled={bloqueado}
                 value={formulario.descripcion} onChange={(evento) => setFormulario({ ...formulario, descripcion: evento.target.value })} />
             </div>
-            <button type="submit" className={`${boton} sm:justify-self-start`} disabled={bloqueado || !maquinas?.length}>Planificar</button>
+            <button type="submit" className={`${boton} sm:justify-self-start`} disabled={bloqueado || !maquinas?.length || !formulario.codigoMaquina}>Planificar</button>
           </form>
         )}
 
@@ -262,7 +275,8 @@ export default function MantenimientosPreventivos({ esEncargado }: { esEncargado
                   <li key={reserva.id} className="space-y-3 rounded-lg border border-outline bg-surface-container-low p-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="min-w-0 break-words">
-                        <p className="font-bold">{reserva.nombreRepuesto} · {reserva.codigoRepuesto}</p>
+                        <p className="font-bold">{reserva.codigoRepuesto}</p>
+                        <p className="text-sm text-on-surface-variant">{reserva.nombreRepuesto}</p>
                         <p>Reserva #{reserva.id} · {reserva.cantidad} unidades · {reserva.estado}</p>
                         <p className="text-on-surface-variant">{reserva.motivo}</p>
                       </div>

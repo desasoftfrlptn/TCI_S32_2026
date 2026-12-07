@@ -122,3 +122,27 @@ export function registrarUsoRepuesto(
     },
   )
 }
+
+export type OpcionCatalogo = {
+  codigo: string
+  nombre: string
+}
+
+// Listar todos los repuestos existentes.
+export function listarRepuestos(): Promise<OpcionCatalogo[]> {
+  return apiRequest<OpcionCatalogo[]>('/repuestos')
+}
+
+// Listar los repuestos asociados a una máquina.
+export function listarRepuestosMaquina(
+  codigo: string,
+): Promise<OpcionCatalogo[]> {
+  return apiRequest<OpcionCatalogo[]>(
+    `/api/maquinas/${encodeURIComponent(codigo)}/repuestos`,
+  )
+}
+
+// Listar todas las máquinas existentes.
+export function listarMaquinas(): Promise<OpcionCatalogo[]> {
+  return apiRequest<OpcionCatalogo[]>('/api/maquinas')
+}

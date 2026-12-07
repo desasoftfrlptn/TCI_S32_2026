@@ -1,7 +1,14 @@
+
 import { useEffect, useState, type FormEvent } from 'react'
 import { ScanLine } from 'lucide-react'
 import { obtenerToken } from '../services/authApi'
 import EscanerQR from '../components/EscanerQR'
+import SelectorCatalogo from '../components/SelectorCatalogo'
+import {
+  listarMaquinas,
+  listarRepuestosMaquina,
+  type OpcionCatalogo,
+} from '../services/repuestosApi'
 
 type Maquina = {
   codigo: string
@@ -18,6 +25,7 @@ type NuevaIncidencia = {
   codigo_maquina: string
   descripcion: string
   turno: Turno
+  codigos_repuestos: string[]
 }
 
 type Incidencia = {
@@ -77,6 +85,11 @@ export default function ReportarIncidencia() {
   const [maquina, setMaquina] = useState<Maquina | null>(null)
   const [fotos, setFotos] = useState<File[]>([])
 
+  const [maquinas, setMaquinas] = useState<OpcionCatalogo[]>([])
+  const [repuestos, setRepuestos] = useState<OpcionCatalogo[]>([])
+  const [repuestosSeleccionados, setRepuestosSeleccionados] = useState<string[]>([])
+  const [cargandoMaquinas, setCargandoMaquinas] = useState(true)
+
   const [consultando, setConsultando] = useState(false)
   const [enviando, setEnviando] = useState(false)
   const [error, setError] = useState('')
@@ -85,57 +98,85 @@ export default function ReportarIncidencia() {
   // Control de la cámara para escanear QR.
   const [mostrarEscaner, setMostrarEscaner] = useState(false)
 
+  // Cargar el catálogo de máquinas.
+useEffect(() => {
+  listarMaquinas()
+    .then(setMaquinas)
+    .catch((fallo: unknown) => {
+      setError(
+        fallo instanceof Error
+          ? fallo.message
+          : 'No se pudieron cargar las máquinas.'
+      )
+    })
+    .finally(() => setCargandoMaquinas(false))
+}, [])
+
   // Recibir el código identificado por el lector QR.
   function manejarQRDetectado(codigo: string) {
-    setCodigoMaquina(codigo)
-    setMaquina(null)
-    setResultado(null)
-    setError('')
     setMostrarEscaner(false)
+    void consultarMaquina(codigo)
   }
 
   // Consultar máquina por código.
-  async function consultarMaquina() {
-    const codigo = codigoMaquina.trim()
+  async function consultarMaquina(codigoSeleccionado: string) {
+    const codigo = codigoSeleccionado.trim()
 
-    if (!codigo) {
-      setError('Ingresá el código de la máquina.')
-      return
+  setCodigoMaquina(codigo)
+  setMaquina(null)
+  setRepuestos([])
+  setRepuestosSeleccionados([])
+  setResultado(null)
+  setError('')
+
+  if (!codigo) return
+
+  setConsultando(true)
+
+  try {
+    const token = obtenerToken()
+
+    if (!token) {
+      throw new Error('No hay una sesión activa.')
     }
 
-    setConsultando(true)
-    setError('')
-    setMaquina(null)
-    setResultado(null)
-
-    try {
-      const respuesta = await fetch(
-        `${API_URL}/api/maquinas/${encodeURIComponent(codigo)}`
-      )
-
-      if (!respuesta.ok) {
-        const datos: ErrorApi =
-          await respuesta.json().catch(() => ({}))
-
-        throw new Error(
-          obtenerMensajeError(
-            datos,
-            'No se pudo identificar la máquina.'
-          )
-        )
+    const respuesta = await fetch(
+      `${API_URL}/api/maquinas/${encodeURIComponent(codigo)}`,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
       }
+    )
 
-      const datos: Maquina = await respuesta.json()
-      setMaquina(datos)
-    } catch (errorDesconocido) {
-      setError(
-        errorDesconocido instanceof Error
-          ? errorDesconocido.message
-          : 'No se pudo conectar con FastAPI.'
+    if (!respuesta.ok) {
+      const datos: ErrorApi =
+        await respuesta.json().catch(() => ({}))
+
+      throw new Error(
+        obtenerMensajeError(
+          datos,
+          'No se pudo identificar la máquina.'
+        )
       )
-    } finally {
-      setConsultando(false)
     }
+
+    const datos: Maquina = await respuesta.json()
+    const asociados = await listarRepuestosMaquina(codigo)
+
+    setMaquina(datos)
+    setRepuestos(asociados)
+
+  } catch (errorDesconocido) {
+    setError(
+      errorDesconocido instanceof Error
+        ? errorDesconocido.message
+        : 'No se pudo conectar con FastAPI.'
+    )
+  } finally {
+    setConsultando(false)
+  }
+    
   }
 
   // Seleccionar hasta tres fotografías de la incidencia.
@@ -203,6 +244,7 @@ export default function ReportarIncidencia() {
       codigo_maquina: maquina.codigo,
       descripcion: descripcion.trim(),
       turno,
+      codigos_repuestos: repuestosSeleccionados,
     }
 
     setEnviando(true)
@@ -222,6 +264,7 @@ export default function ReportarIncidencia() {
       formulario.append('codigo_maquina', nuevaIncidencia.codigo_maquina)
       formulario.append('descripcion', nuevaIncidencia.descripcion)
       formulario.append('turno', nuevaIncidencia.turno)
+      nuevaIncidencia.codigos_repuestos.forEach((codigo) => formulario.append('codigos_repuestos', codigo))
       fotos.forEach((foto) => formulario.append('fotos', foto))
 
       const respuesta = await fetch(
@@ -266,6 +309,7 @@ export default function ReportarIncidencia() {
       setFotos([])
       const inputFotos = document.getElementById('fotos') as HTMLInputElement | null
       if (inputFotos) inputFotos.value = ''
+      setRepuestosSeleccionados([])
     } catch (errorDesconocido) {
       setError(
         errorDesconocido instanceof Error
@@ -315,23 +359,14 @@ export default function ReportarIncidencia() {
                 Código de la máquina
               </label>
 
-              <input
-                id="maquina"
-                type="text"
-                value={codigoMaquina}
-                onChange={(evento) => {
-                  setCodigoMaquina(evento.target.value)
-                  setMaquina(null)
-                  setResultado(null)
-                  setError('')
+              <SelectorCatalogo
+                opciones={maquinas}
+                seleccionados={codigoMaquina ? [codigoMaquina] : []}
+                onChange={(codigos) => {
+                  void consultarMaquina(codigos[0] ?? '')
                 }}
-                placeholder="Ejemplo: MAQ-001"
-                spellCheck={false}
-                autoCapitalize="off"
-                autoComplete="off"
-                disabled={enviando}
-                className="min-h-12 w-full rounded-lg border border-outline bg-surface-container-low px-4 py-3 text-base text-on-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-60"
-                required
+                disabled={enviando || consultando || cargandoMaquinas || mostrarEscaner}
+                placeholder="Seleccionar máquina"
               />
 
               {/* Botón para abrir el lector QR */}
@@ -354,18 +389,6 @@ export default function ReportarIncidencia() {
                   />
                 </div>
               )}
-
-              {/* Validación de máquina */}
-              <button
-                type="button"
-                onClick={consultarMaquina}
-                disabled={consultando || enviando || mostrarEscaner}
-                className="mt-3 min-h-12 w-full rounded-lg bg-primary px-5 py-3 text-base font-bold text-white hover:bg-[#004B76] disabled:cursor-not-allowed disabled:bg-slate-400"
-              >
-                {consultando
-                  ? 'Consultando máquina...'
-                  : 'Validar máquina'}
-              </button>
 
               {/* Información recuperada del backend */}
               {maquina && (
@@ -405,6 +428,26 @@ export default function ReportarIncidencia() {
                   </div>
                 </div>
               )}
+              <div className="mt-5">
+                <h3 className="mb-2 font-semibold">
+                  Repuestos afectados (opcional)
+                </h3>
+
+                <SelectorCatalogo
+                  opciones={repuestos}
+                  seleccionados={repuestosSeleccionados}
+                  onChange={setRepuestosSeleccionados}
+                  multiple
+                  disabled={!maquina || consultando || enviando}
+                  placeholder="Seleccionar repuestos"
+                />
+
+                {maquina && repuestos.length === 0 && (
+                  <p className="mt-2 text-sm text-slate-500">
+                    Esta máquina no tiene repuestos asociados.
+                  </p>
+                )}
+              </div>
             </section>
 
             {/* Descripción de la falla */}

@@ -19,6 +19,7 @@ import RegistrarUsoRepuesto from './pages/RegistrarUsoRepuesto'
 import Compras from './pages/Compras'
 import Reservas from './pages/Reservas'
 import MantenimientosPreventivos from './pages/MantenimientosPreventivos'
+import GestionarMaquinas from './pages/GestionarMaquinas'
 import Gerencia from './pages/Gerencia'
 import NavegacionPantallas from './components/NavegacionPantallas'
 
@@ -341,6 +342,27 @@ function AppRoutes() {
             {usuario && (
               <Panel usuario={usuario} titulo="Mantenimientos preventivos" onLogout={manejarLogout}>
                 <MantenimientosPreventivos esEncargado={usuario.rol === 'encargado'} />
+              </Panel>
+            )}
+          </RutaProtegida>
+        }
+      />
+
+      {/* GESTIÓN DE MÁQUINAS - ENCARGADO */}
+      <Route
+        path="/gestionar-maquinas"
+        element={
+          <RutaProtegida
+            usuario={usuario}
+            rol="encargado"
+          >
+            {usuario && (
+              <Panel
+                usuario={usuario}
+                titulo="Gestión de máquinas"
+                onLogout={manejarLogout}
+              >
+                <GestionarMaquinas />
               </Panel>
             )}
           </RutaProtegida>

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 
 import { generarPedido, obtenerListaCompras, solicitarCompra } from '../services/comprasApi'
-import { obtenerRepuesto } from '../services/repuestosApi'
+import { obtenerRepuesto, listarRepuestos, type OpcionCatalogo  } from '../services/repuestosApi'
+import SelectorCatalogo from '../components/SelectorCatalogo'
 import type { ListaCompras, PedidoGenerado, SolicitudCompra, UrgenciaCompra } from '../types/compras'
 import type { Repuesto } from '../types/repuestos'
 
@@ -16,8 +17,10 @@ function mensaje(error: unknown) {
   return error instanceof Error ? error.message : 'No se pudo completar la operación.'
 }
 
-function SolicitarCompra() {
+function SolicitarCompra({ esEncargado = false, alRegistrar }: { esEncargado?: boolean; alRegistrar?: () => void } = {}) {
   const [codigo, setCodigo] = useState('')
+  const [catalogo, setCatalogo] = useState<OpcionCatalogo[]>([])
+  const [cargandoCatalogo, setCargandoCatalogo] = useState(true)
   const [cantidad, setCantidad] = useState('')
   const [motivo, setMotivo] = useState('')
   const [repuesto, setRepuesto] = useState<Repuesto | null>(null)
@@ -26,6 +29,14 @@ function SolicitarCompra() {
   const [guardando, setGuardando] = useState(false)
   const [error, setError] = useState('')
   const envioEnCurso = useRef(false)
+
+ // Cargar todos los repuestos existentes.
+  useEffect(() => {
+    listarRepuestos()
+      .then(setCatalogo)
+      .catch((fallo: unknown) => setError(mensaje(fallo)))
+      .finally(() => setCargandoCatalogo(false))
+  }, [])
 
   async function identificarRepuesto() {
     if (consultando || envioEnCurso.current || !codigo.trim()) return
@@ -63,6 +74,7 @@ function SolicitarCompra() {
       setSolicitud(resultado)
       setCantidad('')
       setMotivo('')
+      alRegistrar?.()
     } catch (errorDesconocido) {
       setError(mensaje(errorDesconocido))
     } finally {
@@ -77,22 +89,20 @@ function SolicitarCompra() {
       <form onSubmit={enviarSolicitud} className="space-y-5">
         <section className={tarjeta}>
           <h2 className="mb-4 text-lg font-bold">Identificación del repuesto</h2>
-          <label htmlFor="compra-codigo" className="mb-2 block font-semibold">Código de repuesto</label>
-          <input
-            id="compra-codigo"
-            className={campo}
-            value={codigo}
-            onChange={(evento) => {
-              setCodigo(evento.target.value)
+           <p className="mb-2 block font-semibold">Código de repuesto</p>
+
+          <SelectorCatalogo
+            opciones={catalogo}
+            seleccionados={codigo ? [codigo] : []}
+            onChange={(codigos) => {
+              setCodigo(codigos[0] ?? '')
               setRepuesto(null)
               setError('')
             }}
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="Ejemplo: REP-VALV-304"
-            disabled={consultando || guardando}
-            required
+            disabled={consultando || guardando || cargandoCatalogo}
+            placeholder="Seleccionar repuesto"
           />
+          
           <button type="button" onClick={identificarRepuesto} disabled={!codigo.trim() || consultando || guardando} className={`${boton} mt-3 w-full sm:w-auto`}>
             {consultando ? 'Consultando repuesto…' : 'Validar repuesto'}
           </button>
@@ -117,7 +127,7 @@ function SolicitarCompra() {
             <label htmlFor="compra-motivo" className="mb-2 block font-semibold">Motivo</label>
             <textarea id="compra-motivo" className={campo} rows={3} value={motivo} onChange={(evento) => setMotivo(evento.target.value)} disabled={guardando} required />
           </div>
-          <p className="text-sm text-on-surface-variant">El sistema verificará si el stock disponible alcanza para la cantidad solicitada.</p>
+          <p className="text-sm text-on-surface-variant">{esEncargado ? 'Podés solicitar repuestos por previsión, aunque exista stock suficiente.' : 'El sistema verificará si el stock disponible alcanza para la cantidad solicitada.'}</p>
         </section>
 
         <button type="submit" disabled={!repuesto || consultando || guardando} className={`${boton} min-h-14 w-full text-lg`}>
@@ -211,8 +221,7 @@ function GestionarCompras() {
             </div>
             <p className="mt-3 break-all"><strong>Código:</strong> {pedido.codigo}</p>
             <p><strong>Urgencia:</strong> {pedido.urgencia} · <strong>Estado:</strong> {pedido.estado}</p>
-            {pedido.estadoNotificacion === 'simulada' && <p className="mt-2">Aviso de urgencia simulado.</p>}
-            {pedido.estadoNotificacion === 'error' && <p className="mt-2">El pedido quedó registrado, pero no se pudo preparar el aviso de urgencia.</p>}
+            {pedido.estadoNotificacion === 'error' && <p className="mt-2">El pedido quedó registrado, pero no se pudo preparar la notificacion.</p>}
           </section>
         )}
       </div>
@@ -223,6 +232,13 @@ function GestionarCompras() {
         </div>
       )}
       {errorPedido && <p role="alert" className={avisoError}>{errorPedido}</p>}
+      
+      <details className={tarjeta}>
+        <summary className="cursor-pointer font-bold">Agregar solicitud por previsión</summary>
+        <div className="mt-4">
+          <SolicitarCompra esEncargado alRegistrar={actualizarLista} />
+        </div>
+      </details>
 
       <form onSubmit={enviarPedido} className="space-y-5">
         <section className={tarjeta}>
