@@ -37,7 +37,6 @@ class Incidencia(SQLModel, table=True):
 
     codigo_maquina: str = Field(foreign_key="maquinas.codigo")
 
-    # Empleado que reportó la incidencia
     usuario_reportante_id: int | None = Field(
         default=None,
         foreign_key="usuarios.id"
@@ -55,6 +54,7 @@ class Incidencia(SQLModel, table=True):
     fecha_hora: datetime = Field(
         default_factory=lambda: datetime.now(timezone.utc)
     )
+
     fecha_cierre: datetime | None = Field(default=None)
 
 # Asociación entre incidencias y repuestos afectados
@@ -78,8 +78,31 @@ class Reparacion(SQLModel, table=True):
     estado: str = "en_reparacion"
 
 
+# LD-05 - RN-09: Informe de resolución.
+class InformeResolucion(SQLModel, table=True):
+    __tablename__ = "informes_resolucion"
+
+    id: int | None = Field(default=None, primary_key=True)
+
+    reparacion_id: int = Field(
+        foreign_key="reparaciones.id",
+        unique=True
+    )
+
+    usuario_id: int = Field(
+        foreign_key="usuarios.id"
+    )
+
+    descripcion: str
+
+    fecha_hora: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc)
+    )
+
+
 class MantenimientoPreventivo(SQLModel, table=True):
     __tablename__ = "mantenimientos_preventivos"
+
     __table_args__ = (
         CheckConstraint(
             "estado IN ('planificado', 'en_curso', 'finalizado')",
@@ -96,6 +119,7 @@ class MantenimientoPreventivo(SQLModel, table=True):
 
 class UsoRepuesto(SQLModel, table=True):
     __tablename__ = "usos_repuesto"
+
     __table_args__ = (
         CheckConstraint(
             "(reparacion_id IS NOT NULL AND mantenimiento_preventivo_id IS NULL AND reserva_id IS NULL) OR "
@@ -111,11 +135,32 @@ class UsoRepuesto(SQLModel, table=True):
 
     id: int | None = Field(default=None, primary_key=True)
 
-    reparacion_id: int | None = Field(default=None, foreign_key="reparaciones.id")
-    mantenimiento_preventivo_id: int | None = Field(default=None, foreign_key="mantenimientos_preventivos.id")
-    reserva_id: int | None = Field(default=None, unique=True)
-    codigo_repuesto: str = Field(foreign_key="repuestos.codigo")
+    reparacion_id: int | None = Field(
+        default=None,
+        foreign_key="reparaciones.id"
+    )
+
+    mantenimiento_preventivo_id: int | None = Field(
+        default=None,
+        foreign_key="mantenimientos_preventivos.id"
+    )
+
+    reserva_id: int | None = Field(
+        default=None,
+        unique=True
+    )
+
+    codigo_repuesto: str = Field(
+        foreign_key="repuestos.codigo"
+    )
+
     cantidad: int = Field(ge=1)
+
+    # LD-05: Usuario responsable del consumo.
+    usuario_id: int | None = Field(
+        default=None,
+        foreign_key="usuarios.id"
+    )
 
     fecha_hora: datetime = Field(
         default_factory=lambda: datetime.now(timezone.utc)

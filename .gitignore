@@ -31,3 +31,8 @@ dist/
 # Archivos temporales del sistema
 .DS_Store
 Thumbs.db
+# Fotografías almacenadas localmente
+backend/uploads/
+# Backups locales de base de datos
+backend/backup_zoe.sql
+backend/pharmaplant.sql

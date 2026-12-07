@@ -43,8 +43,14 @@ class Repuesto(SQLModel, table=True):
 
 class Reserva(SQLModel, table=True):
     __tablename__ = "reservas"
+
     __table_args__ = (
-        UniqueConstraint("id", "mantenimiento_preventivo_id", "codigo_repuesto", name="uq_reservas_origen"),
+        UniqueConstraint(
+            "id",
+            "mantenimiento_preventivo_id",
+            "codigo_repuesto",
+            name="uq_reservas_origen"
+        ),
     )
 
     id: int | None = Field(default=None, primary_key=True)
@@ -53,8 +59,11 @@ class Reserva(SQLModel, table=True):
     motivo: str
     estado: str = "activa"
     autorizada_por: int | None = None
+
     mantenimiento_preventivo_id: int | None = Field(
-        default=None, foreign_key="mantenimientos_preventivos.id", index=True
+        default=None,
+        foreign_key="mantenimientos_preventivos.id",
+        index=True
     )
 
 
@@ -62,10 +71,21 @@ class MovimientoStock(SQLModel, table=True):
     __tablename__ = "movimientos_stock"
 
     id: int | None = Field(default=None, primary_key=True)
-    codigo_repuesto: str = Field(foreign_key="repuestos.codigo")
+
+    codigo_repuesto: str = Field(
+        foreign_key="repuestos.codigo"
+    )
+
     tipo: str
     cantidad: int = Field(ge=1)
     referencia: str | None = None
+
+    # LD-05: Usuario responsable del movimiento.
+    usuario_id: int | None = Field(
+        default=None,
+        foreign_key="usuarios.id"
+    )
+
     fecha_hora: datetime = Field(
         default_factory=lambda: datetime.now(timezone.utc)
     )

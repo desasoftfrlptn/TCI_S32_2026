@@ -1,6 +1,8 @@
+
 import type {
   Incidencia,
   IncidenciaActualizarEstado,
+  InformeResolucion,
 } from '../types/incidencias'
 
 import { obtenerToken } from './authApi'
@@ -75,6 +77,7 @@ export function actualizarEstadoIncidencia(
     },
   )
 }
+
 // Iniciar una reparación asociada a una incidencia.
 export function iniciarReparacion(
   incidenciaId: number,
@@ -85,5 +88,14 @@ export function iniciarReparacion(
       method: 'POST',
       body: JSON.stringify({ incidenciaId }),
     },
+  )
+}
+
+// LD-05 - Consultar el informe de resolución.
+export function obtenerInformeResolucion(
+  incidenciaId: number,
+): Promise<InformeResolucion> {
+  return apiRequest<InformeResolucion>(
+    `/api/incidencias/${incidenciaId}/informe`,
   )
 }

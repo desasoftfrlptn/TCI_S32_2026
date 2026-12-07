@@ -1,14 +1,92 @@
-
 import { useEffect, useState } from 'react'
-import type { Incidencia } from '../types/incidencias'
+import { obtenerToken } from '../services/authApi'
+import type { Incidencia, InformeResolucion } from '../types/incidencias'
 import {
   listarIncidencias,
   iniciarReparacion,
-  actualizarEstadoIncidencia
+  actualizarEstadoIncidencia,
+  obtenerInformeResolucion
 } from '../services/incidenciasApi'
 import { listarRepuestos, type OpcionCatalogo } from '../services/repuestosApi'
 
 type IncidenciaConRepuestos = Incidencia & { codigos_repuestos?: string[] }
+
+const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:8001'
+
+function Fotografia({ id, nombre, indice }: { id: number; nombre: string; indice: number }) {
+  const [url, setUrl] = useState('')
+  const [error, setError] = useState('')
+  const [ampliada, setAmpliada] = useState(false)
+
+  useEffect(() => {
+    const controlador = new AbortController()
+    let temporal = ''
+    let activo = true
+    setUrl('')
+    setError('')
+    async function cargar() {
+      try {
+        const token = obtenerToken()
+        if (!token) throw new Error('Tu sesión no está activa.')
+        const respuesta = await fetch(
+          `${API_URL}/api/incidencias/${id}/fotos/${encodeURIComponent(nombre)}`,
+          { headers: { Authorization: `Bearer ${token}` }, signal: controlador.signal }
+        )
+        if (!respuesta.ok) throw new Error(`No se pudo recuperar la fotografía (${respuesta.status}).`)
+        const imagen = await respuesta.blob()
+        if (!activo) return
+        temporal = URL.createObjectURL(imagen)
+        setUrl(temporal)
+      } catch (e) {
+        if (activo) setError(e instanceof Error ? e.message : 'No se pudo cargar la imagen.')
+      }
+    }
+    void cargar()
+    return () => {
+      activo = false
+      controlador.abort()
+      if (temporal) URL.revokeObjectURL(temporal)
+    }
+  }, [id, nombre])
+
+  if (error) return <p role="alert" className="text-sm text-red-700">{error}</p>
+  if (!url) return <p className="text-sm text-slate-500">Cargando fotografía...</p>
+
+  return (
+    <div>
+      <button type="button" onClick={() => setAmpliada(!ampliada)}
+        aria-expanded={ampliada}
+        className="w-full rounded-lg border border-slate-200 p-1 focus-visible:outline-2 focus-visible:outline-primary">
+        <img src={url} alt={`Fotografía ${indice + 1} de la incidencia ${id}`}
+          className={`w-full rounded-md object-contain ${ampliada ? 'max-h-[70vh]' : 'h-32'}`}
+          onError={() => setError('No se pudo visualizar la fotografía.')} />
+        <span className="block py-1 text-xs text-primary">{ampliada ? 'Reducir imagen' : 'Ampliar imagen'}</span>
+      </button>
+    </div>
+  )
+}
+
+function RegistroFotografico({ incidencia }: { incidencia: Incidencia }) {
+  const [visible, setVisible] = useState(false)
+  const fotos = incidencia.fotos ?? []
+  return (
+    <section className="rounded-lg border border-slate-200 p-4">
+      <p className="text-xs font-bold uppercase text-slate-500">Registro fotográfico</p>
+      <p className="mt-2 text-sm">{fotos.length === 0 ? 'Sin fotografías adjuntas.' : `${fotos.length} ${fotos.length === 1 ? 'fotografía' : 'fotografías'}`}</p>
+      {fotos.length > 0 && (
+        <>
+          <button type="button" aria-expanded={visible} onClick={() => setVisible(!visible)}
+            className="mt-3 rounded-lg border border-primary px-3 py-2 text-sm font-semibold text-primary hover:bg-slate-50">
+            {visible ? 'Ocultar fotografías' : 'Ver fotografías'}
+          </button>
+          {visible && <div className="mt-3 space-y-3">
+            {fotos.map((nombre, indice) => <Fotografia key={`${nombre}-${indice}`} id={incidencia.id} nombre={nombre} indice={indice} />)}
+          </div>}
+        </>
+      )}
+    </section>
+  )
+}
 
 export default function GestionarIncidencias() {
   const [incidencias, setIncidencias] = useState<IncidenciaConRepuestos[]>([])
@@ -18,6 +96,9 @@ export default function GestionarIncidencias() {
   const [mensaje, setMensaje] = useState('')
   const [procesando, setProcesando] = useState<number | null>(null)
   const [busqueda, setBusqueda] = useState('')
+  const [descripciones, setDescripciones] = useState<Record<number, string>>({})
+  const [informes, setInformes] = useState<Record<number, InformeResolucion>>({})
+  const [consultandoInforme, setConsultandoInforme] = useState<number | null>(null)
 
   // Consultar las incidencias al ingresar a la pantalla.
   useEffect(() => {
@@ -61,31 +142,46 @@ export default function GestionarIncidencias() {
     }
   }
 
-  // Finalizar la reparación de una incidencia.
   async function finalizarReparacion(id: number) {
+    const descripcion = (descripciones[id] || '').trim()
+    if (descripcion.length < 5) return
     setError('')
     setMensaje('')
     setProcesando(id)
-
     try {
-      await actualizarEstadoIncidencia(id, {
-        estado: 'resuelta'
+      const actualizada = await actualizarEstadoIncidencia(id, {
+        estado: 'resuelta',
+        informe_resolucion: descripcion
       })
-
+      setIncidencias(anteriores => anteriores.map(i => i.id === id ? actualizada : i))
+      setDescripciones(anteriores => ({ ...anteriores, [id]: '' }))
       setMensaje('Reparación finalizada correctamente.')
-
-      const datos = await listarIncidencias()
-      setIncidencias(datos)
-
     } catch (error) {
-      setError(
-        error instanceof Error
-          ? error.message
-          : 'No se pudo finalizar la reparación.'
-      )
+      setError(error instanceof Error ? error.message : 'No se pudo finalizar la reparación.')
     } finally {
       setProcesando(null)
     }
+  }
+
+  async function consultarInforme(id: number) {
+    setError('')
+    setConsultandoInforme(id)
+    try {
+      const informe = await obtenerInformeResolucion(id)
+      setInformes(anteriores => ({ ...anteriores, [id]: informe }))
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'No se pudo consultar el informe.')
+    } finally {
+      setConsultandoInforme(null)
+    }
+  }
+
+  function ocultarInforme(id: number) {
+    setInformes(anteriores => {
+      const copia = { ...anteriores }
+      delete copia[id]
+      return copia
+    })
   }
 
   // Normalizar el texto para buscar sin distinguir mayúsculas ni tildes.
@@ -274,6 +370,7 @@ export default function GestionarIncidencias() {
 
                 </div>
 
+                <RegistroFotografico incidencia={incidencia} />
                 <div>
                   <p className="font-semibold">Repuestos afectados</p>
                   {incidencia.codigos_repuestos?.length ? (
@@ -326,18 +423,128 @@ export default function GestionarIncidencias() {
                 </button>
               )}
 
-              {/* Botón para finalizar la reparación */}
+              {/* LD-05: Registrar informe de resolución */}
+
               {incidencia.estado === 'en_reparacion' && (
-                <button
-                  type="button"
-                  disabled={procesando !== null}
-                  onClick={() => finalizarReparacion(incidencia.id)}
-                  className="mt-5 min-h-12 w-full rounded-lg bg-green-700 px-5 py-3 font-bold text-white hover:bg-green-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-green-700 disabled:cursor-not-allowed disabled:bg-slate-400"
-                >
-                  {procesando === incidencia.id
-                    ? 'Procesando...'
-                    : 'Finalizar reparación'}
-                </button>
+
+                <div className="mt-5 space-y-3 border-t border-slate-200 pt-4">
+
+                  <label
+                    htmlFor={`informe-${incidencia.id}`}
+                    className="block font-semibold text-slate-800"
+                  >
+                    Informe de resolución
+                  </label>
+
+                  <p className="text-sm text-slate-500">
+                    Describí los trabajos realizados para solucionar
+                    la incidencia.
+                  </p>
+
+                  <textarea
+                    id={`informe-${incidencia.id}`}
+                    rows={4}
+                    value={descripciones[incidencia.id] || ''}
+                    disabled={procesando !== null}
+                    onChange={(evento) =>
+                      setDescripciones((anteriores) => ({
+                        ...anteriores,
+                        [incidencia.id]: evento.target.value
+                      }))
+                    }
+                    placeholder="Describí la solución aplicada..."
+                    className="w-full resize-y rounded-lg border border-slate-300 bg-slate-50 p-3 text-slate-700 focus-visible:outline-2 focus-visible:outline-primary"
+                  />
+
+                  <p className="text-xs text-slate-500">
+                    Mínimo 5 caracteres.
+                  </p>
+
+                  <button
+                    type="button"
+                    disabled={
+                      procesando !== null ||
+                      (descripciones[incidencia.id] || '').trim().length < 5
+                    }
+                    onClick={() => finalizarReparacion(incidencia.id)}
+                    className="min-h-12 w-full rounded-lg bg-green-700 px-5 py-3 font-bold text-white hover:bg-green-800 disabled:cursor-not-allowed disabled:bg-slate-400"
+                  >
+                    {procesando === incidencia.id
+                      ? 'Procesando...'
+                      : 'Finalizar reparación'}
+                  </button>
+
+                </div>
+
+              )}
+
+              {/* LD-05: Consultar informe almacenado */}
+
+              {incidencia.estado === 'resuelta' && (
+
+                <div className="mt-5 space-y-3 border-t border-slate-200 pt-4">
+
+                  {informes[incidencia.id] && (
+
+                    <div className="space-y-3 rounded-lg border border-green-200 bg-green-50 p-4">
+
+                      <h3 className="font-bold text-green-800">
+                        Informe de resolución
+                      </h3>
+
+                      <p className="whitespace-pre-wrap text-slate-700">
+                        {informes[incidencia.id].descripcion}
+                      </p>
+
+                      <div className="space-y-1 border-t border-green-200 pt-3 text-sm text-slate-600">
+
+                        <p>
+                          <strong>Informe:</strong>{' '}
+                          #{informes[incidencia.id].id}
+                        </p>
+
+                        <p>
+                          <strong>Reparación:</strong>{' '}
+                          #{informes[incidencia.id].reparacion_id}
+                        </p>
+
+                        <p>
+                          <strong>Usuario responsable:</strong>{' '}
+                          #{informes[incidencia.id].usuario_id}
+                        </p>
+
+                        <p>
+                          <strong>Fecha de resolución:</strong>{' '}
+                          {new Date(
+                            informes[incidencia.id].fecha_hora
+                          ).toLocaleString('es-AR')}
+                        </p>
+
+                      </div>
+
+                    </div>
+
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={consultandoInforme !== null}
+                    onClick={() =>
+                      informes[incidencia.id]
+                        ? ocultarInforme(incidencia.id)
+                        : consultarInforme(incidencia.id)
+                    }
+                    className="min-h-12 w-full rounded-lg border border-primary bg-white px-5 py-3 font-semibold text-primary hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    {consultandoInforme === incidencia.id
+                      ? 'Consultando...'
+                      : informes[incidencia.id]
+                        ? 'Ocultar informe de resolución'
+                        : 'Ver informe de resolución'}
+                  </button>
+
+                </div>
+
               )}
 
             </section>
